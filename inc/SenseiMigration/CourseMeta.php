@@ -102,11 +102,12 @@ class CourseMeta implements PostMeta {
 	 * @return void
 	 */
 	private function migrate_monetization( int $post_id ) {
-		// Sensei _open_access = 'yes' means the course is freely accessible without enrollment.
-		// Map to Tutor free pricing so anyone can enroll at no cost.
+		// Sensei _open_access = 'yes' means the course is freely accessible without enrollment or signup.
+		// Map to a free Tutor course with "Make This Course Public" enabled so guests can access the content.
 		$open_access = get_post_meta( $post_id, '_open_access', true );
-		if ( in_array( $open_access, array( 'yes', '1', 'on' ), true ) ) {
+		if ( in_array( $open_access, array( 'yes', '1', 'on', true ), true ) ) {
 			update_post_meta( $post_id, '_tutor_course_price_type', 'free' );
+			update_post_meta( $post_id, '_tutor_is_public_course', 'yes' );
 			return;
 		}
 

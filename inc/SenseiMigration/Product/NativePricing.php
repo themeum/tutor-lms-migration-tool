@@ -43,6 +43,11 @@ class NativePricing implements Product {
 			return 0;
 		}
 
+		// Open-access courses are migrated as free public courses; skip product linkage.
+		if ( 'yes' === get_post_meta( $course_id, '_tutor_is_public_course', true ) ) {
+			return 0;
+		}
+
 		$product_id = (int) get_post_meta( $course_id, '_course_woocommerce_product', true );
 		if ( $product_id > 0 ) {
 			$regular_price = get_post_meta( $product_id, '_regular_price', true );
