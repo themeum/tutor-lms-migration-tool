@@ -318,28 +318,76 @@ class OrderMigrator {
 	 * @throws \RuntimeException When OrderModel::create_order() returns 0.
 	 */
 	private function create_native_order( int $wc_order_id, int $buyer_id, string $wc_status, string $order_date, array $items ): int {
-		$statuses = StatusMapper::map( $wc_status );
+		// Prefer the WC_Order object API for accurate refund, fee, and tax data.
+		// Fall back to raw post_meta reads when WooCommerce is not loaded.
+		$wc_obj     = function_exists( 'wc_get_order' ) ? wc_get_order( $wc_order_id ) : null;
+		$has_wc_obj = $wc_obj instanceof \WC_Order;
 
-		$order_total = (float) get_post_meta( $wc_order_id, '_order_total', true );
-		$subtotal    = (float) array_sum( array_column( $items, 'regular_price' ) );
+		// ----- Totals -----
+		$order_total = $has_wc_obj
+			? (float) $wc_obj->get_total()
+			: (float) get_post_meta( $wc_order_id, '_order_total', true );
+
+		$subtotal = (float) array_sum( array_column( $items, 'regular_price' ) );
 		if ( $subtotal <= 0 ) {
 			$subtotal = $order_total;
 		}
 
-		$discount = (float) get_post_meta( $wc_order_id, '_cart_discount', true );
-		if ( $discount <= 0 ) {
-			$discount = (float) get_post_meta( $wc_order_id, '_discount_total', true );
+		// ----- Refunds, fees, tax -----
+		// get_total_refunded() sums all shop_order_refund children; not available via raw meta.
+		$refund_amount = $has_wc_obj ? (float) $wc_obj->get_total_refunded() : 0.0;
+		$fees          = $has_wc_obj ? (float) $wc_obj->get_total_fees()     : 0.0;
+		$tax_amount    = $has_wc_obj ? (float) $wc_obj->get_total_tax()      : 0.0;
+		$tax_rate      = 0.0;
+		if ( $has_wc_obj ) {
+			foreach ( $wc_obj->get_items( 'tax' ) as $tax_item ) {
+				$tax_rate = (float) $tax_item->get_rate_percent();
+				break; // first tax line is enough for the rate
+			}
 		}
 
-		$gateway        = (string) get_post_meta( $wc_order_id, '_payment_method', true );
-		$gateway_title  = (string) get_post_meta( $wc_order_id, '_payment_method_title', true );
-		$transaction_id = (string) get_post_meta( $wc_order_id, '_transaction_id', true );
+		// net_payment = what the buyer actually paid after any refunds.
+		// earnings    = net_payment minus gateway/processing fees.
+		$net_payment = max( 0.0, $order_total - $refund_amount );
+		$earnings    = max( 0.0, $net_payment - $fees );
+
+		// ----- Discount / coupon -----
+		$coupon_code = null;
+		$discount    = 0.0;
+		if ( $has_wc_obj ) {
+			$discount    = (float) $wc_obj->get_discount_total();
+			$wc_coupons  = $wc_obj->get_coupons();
+			$first_coupon = ! empty( $wc_coupons ) ? reset( $wc_coupons ) : null;
+			$coupon_code  = $first_coupon ? $first_coupon->get_code() : null;
+		} else {
+			$discount = (float) get_post_meta( $wc_order_id, '_cart_discount', true );
+			if ( $discount <= 0 ) {
+				$discount = (float) get_post_meta( $wc_order_id, '_discount_total', true );
+			}
+		}
+
+		// ----- Payment method -----
+		$gateway = $has_wc_obj
+			? (string) $wc_obj->get_payment_method()
+			: (string) get_post_meta( $wc_order_id, '_payment_method', true );
+
+		$gateway_title = $has_wc_obj
+			? (string) $wc_obj->get_payment_method_title()
+			: (string) get_post_meta( $wc_order_id, '_payment_method_title', true );
+
+		$transaction_id = $has_wc_obj
+			? (string) $wc_obj->get_transaction_id()
+			: (string) get_post_meta( $wc_order_id, '_transaction_id', true );
 		if ( '' === $transaction_id ) {
 			$transaction_id = (string) $wc_order_id;
 		}
 
 		$payment_method = '' !== $gateway_title ? $gateway_title : PaymentMethodMapper::map( $gateway );
 		$created_gmt    = $this->to_gmt( $order_date );
+
+		// ----- Status -----
+		// Pass refund figures so StatusMapper can distinguish partial from full refund.
+		$statuses = StatusMapper::map( $wc_status, $refund_amount, $order_total );
 
 		$order_items = array();
 		foreach ( $items as $item ) {
@@ -359,16 +407,16 @@ class OrderMigrator {
 			'payment_status'   => $statuses['payment_status'],
 			'subtotal_price'   => $subtotal,
 			'pre_tax_price'    => $order_total,
-			'tax_rate'         => 0,
-			'tax_amount'       => 0,
+			'tax_rate'         => $tax_rate,
+			'tax_amount'       => $tax_amount,
 			'total_price'      => $order_total,
-			'net_payment'      => $order_total,
-			'coupon_code'      => null,
+			'net_payment'      => $net_payment,
+			'coupon_code'      => $coupon_code,
 			'coupon_amount'    => $discount > 0 ? $discount : 0,
 			'discount_amount'  => 0,
-			'fees'             => 0,
-			'earnings'         => $order_total,
-			'refund_amount'    => 0,
+			'fees'             => $fees,
+			'earnings'         => $earnings,
+			'refund_amount'    => $refund_amount,
 			'payment_method'   => $payment_method,
 			'payment_payloads' => wp_json_encode(
 				array(
@@ -378,7 +426,7 @@ class OrderMigrator {
 					'transaction_id' => $transaction_id,
 				)
 			),
-			'note'             => '',
+			'note'             => $has_wc_obj ? (string) $wc_obj->get_customer_note() : '',
 			'created_at_gmt'   => $created_gmt,
 			'created_by'       => $buyer_id,
 			'updated_at_gmt'   => $created_gmt,
@@ -417,7 +465,13 @@ class OrderMigrator {
 	}
 
 	/**
-	 * Store instructor earnings for a paid Tutor native order.
+	 * Store instructor earnings for a Tutor native order.
+	 *
+	 * Earnings are recorded for paid, partially-refunded, and fully-refunded
+	 * orders.  For refunded orders Tutor's earnings engine automatically deducts
+	 * the refund_amount from the split, resulting in zero (full refund) or
+	 * proportionally reduced (partial refund) instructor and admin amounts —
+	 * which is the correct accounting representation.
 	 *
 	 * @param int $tutor_order_id Tutor order ID.
 	 * @return void
@@ -428,7 +482,17 @@ class OrderMigrator {
 		}
 
 		$order = $this->order_model->get_order_by_id( $tutor_order_id );
-		if ( ! $order || OrderModel::PAYMENT_PAID !== ( $order->payment_status ?? '' ) ) {
+		if ( ! $order ) {
+			return;
+		}
+
+		$earnable_statuses = array(
+			OrderModel::PAYMENT_PAID,
+			OrderModel::PAYMENT_PARTIALLY_REFUNDED,
+			OrderModel::PAYMENT_REFUNDED,
+		);
+
+		if ( ! in_array( $order->payment_status ?? '', $earnable_statuses, true ) ) {
 			return;
 		}
 
