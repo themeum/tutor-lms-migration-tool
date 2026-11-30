@@ -51,35 +51,47 @@ class CourseMeta implements PostMeta {
 			return;
 		}
 
-		$video = array(
-			'source'          => 'embedded',
-			'source_video_id' => 0,
-			'poster'          => '',
-			'source_youtube'  => '',
-			'source_vimeo'    => '',
-			'source_embedded' => '',
-		);
-
 		$raw_video = trim( (string) $video_embed );
-
-		if ( preg_match( '/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\/.+/i', $raw_video ) ) {
-			$video['source']         = 'youtube';
-			$video['source_youtube'] = esc_url_raw( $raw_video );
-		} elseif ( preg_match( '/^https?:\/\/(www\.)?vimeo\.com\/.+/i', $raw_video ) ) {
-			$video['source']       = 'vimeo';
-			$video['source_vimeo'] = esc_url_raw( $raw_video );
-		} elseif ( preg_match( '/^https?:\/\/.+\.(mp4|webm|ogg|ogv|m4v|mov)(\?.*)?$/i', $raw_video ) ) {
-			// Direct video file URL: wrap in an HTML5 <video> tag so the Tutor embedded
-			// player can render it rather than showing the URL as plain unplayable text.
-			$safe_url                 = esc_url( $raw_video );
-			$video['source']          = 'embedded';
-			$video['source_embedded'] = '<video controls style="max-width:100%"><source src="' . $safe_url . '" type="video/mp4"></video>';
-		} else {
-			$video['source']          = 'embedded';
-			$video['source_embedded'] = $this->sanitize_embedded_video( $raw_video );
+		if ( '' === $raw_video ) {
+			return;
 		}
 
-		update_post_meta( $post_id, '_video', $video );
+		// Plain URL — delegate to the shared helper which correctly resolves
+		// YouTube, Vimeo, external (mp4, etc.) and html5 source types and
+		// uses tutor_utils()->update_video() so the full meta structure matches
+		// what Tutor LMS expects.
+		if ( preg_match( '/^https?:\/\//i', $raw_video ) && function_exists( 'tlmt_migrate_video_meta' ) ) {
+			tlmt_migrate_video_meta( $post_id, $raw_video );
+			return;
+		}
+
+		// HTML embed markup (iframe pasted from YouTube/Vimeo share dialog, etc.)
+		// Store with the full meta array structure so Tutor's embedded player
+		// and has_video_in_single() both work correctly.
+		$video = array(
+			'source'              => 'embedded',
+			'source_video_id'     => '',
+			'poster'              => '',
+			'poster_url'          => '',
+			'source_html5'        => '',
+			'source_external_url' => '',
+			'source_youtube'      => '',
+			'source_vimeo'        => '',
+			'source_embedded'     => $this->sanitize_embedded_video( $raw_video ),
+			'source_shortcode'    => '',
+			'runtime'             => array(
+				'hours'   => 0,
+				'minutes' => 0,
+				'seconds' => 0,
+			),
+			'duration_sec'        => 0,
+		);
+
+		if ( function_exists( 'tutor_utils' ) ) {
+			tutor_utils()->update_video( $post_id, $video );
+		} else {
+			update_post_meta( $post_id, '_video', $video );
+		}
 	}
 
 	/**

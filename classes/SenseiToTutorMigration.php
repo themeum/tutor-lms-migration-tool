@@ -405,6 +405,13 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 				}
 			}
 
+			// 2.5. When the course was built with the block editor and the intro video was
+			// added via the sidebar Preferences → Course Video panel, Sensei stores the URL
+			// inside a sensei-lms/featured-video Gutenberg block in post_content instead of
+			// in _course_video_embed meta.  Extract it before the content is stripped so
+			// CourseMeta::migrate_video() can find it via the meta key it already reads.
+			$this->maybe_save_video_from_block_content( $course_id, $course->post_content );
+
 			// 3. Update Course post type to Tutor course post type and strip Sensei content from description.
 			$clean_content = $this->strip_sensei_content( $course->post_content );
 			$wpdb->update(
@@ -652,6 +659,58 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 			);
 
 			return ! empty( $questions );
+		}
+
+		/**
+		 * Extract the intro-video URL from a sensei-lms/featured-video Gutenberg block
+		 * and save it to _course_video_embed so CourseMeta::migrate_video() can process it.
+		 *
+		 * This covers the block-editor flow where the teacher went to
+		 * Sidebar → Preferences → Course Video and added a video via that panel
+		 * (Sensei stores it in post_content as a featured-video block rather than in
+		 * the _course_video_embed post meta used by the classic editor).
+		 * Has no effect when the meta is already populated.
+		 *
+		 * @since 2.3.0
+		 *
+		 * @param int    $course_id Course post ID.
+		 * @param string $content   Raw post_content of the Sensei course.
+		 * @return void
+		 */
+		private function maybe_save_video_from_block_content( int $course_id, string $content ): void {
+			// Classic-editor courses already have this meta; nothing to do.
+			if ( '' !== (string) get_post_meta( $course_id, '_course_video_embed', true ) ) {
+				return;
+			}
+
+			if ( ! has_blocks( $content ) ) {
+				return;
+			}
+
+			// Capture inner content of the sensei-lms/featured-video block.
+			if ( ! preg_match(
+				'/<!--\s*wp:sensei-lms\/featured-video[^>]*-->(.*?)<!--\s*\/wp:sensei-lms\/featured-video\s*-->/s',
+				$content,
+				$match
+			) ) {
+				return;
+			}
+
+			$inner     = trim( $match[1] );
+			$video_url = '';
+
+			// When the teacher used the Embed block inside the featured-video block,
+			// the URL is stored in the block comment's JSON attributes.
+			if ( preg_match( '/<!--\s*wp:embed\s+\{[^}]*"url"\s*:\s*"([^"]+)"/i', $inner, $embed_match ) ) {
+				$video_url = $embed_match[1];
+			} elseif ( preg_match( '/^(https?:\/\/\S+)$/m', $inner, $url_match ) ) {
+				// Bare URL typed/pasted directly inside the block.
+				$video_url = trim( $url_match[1] );
+			}
+
+			if ( '' !== $video_url ) {
+				update_post_meta( $course_id, '_course_video_embed', $video_url );
+			}
 		}
 
 		/**
