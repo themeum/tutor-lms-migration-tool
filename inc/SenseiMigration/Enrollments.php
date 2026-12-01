@@ -177,7 +177,7 @@ class Enrollments {
 	private function get_unmigrated_enrollments( int $offset = 0, int $limit = self::BATCH_SIZE ): array {
 		global $wpdb;
 
-		if ( $this->has_progress_table() ) {
+		if ( $this->uses_progress_table() ) {
 			$progress_table = $wpdb->prefix . 'sensei_lms_progress';
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			return $wpdb->get_results(
@@ -221,7 +221,7 @@ class Enrollments {
 	private function get_total_unmigrated_enrollments_count( int $processed = 0 ): int {
 		global $wpdb;
 
-		if ( $this->has_progress_table() ) {
+		if ( $this->uses_progress_table() ) {
 			$progress_table = $wpdb->prefix . 'sensei_lms_progress';
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$total = (int) $wpdb->get_var(
@@ -256,7 +256,7 @@ class Enrollments {
 		if ( $this->has_progress_table() ) {
 			$progress_table = $wpdb->prefix . 'sensei_lms_progress';
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			return $wpdb->get_results(
+			$records = $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT user_id, post_id AS course_id, created_at AS enrolled_at
 					FROM {$progress_table}
@@ -267,9 +267,18 @@ class Enrollments {
 				)
 			);
 			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+			if ( ! empty( $records ) ) {
+				foreach ( $records as $record ) {
+					// The progress table stores UTC; Tutor stores site time.
+					$record->enrolled_at = get_date_from_gmt( (string) $record->enrolled_at );
+				}
+				return $records;
+			}
 		}
 
-		// Fallback: comment-based enrollment for this course.
+		// Fallback: comment-based enrollment for this course. Sensei creates the progress
+		// table even on sites that keep progress in comments, so an empty table means comments.
 		return $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT user_id, comment_post_ID AS course_id, comment_date AS enrolled_at
@@ -280,6 +289,23 @@ class Enrollments {
 				$course_id
 			)
 		);
+	}
+
+	/**
+	 * Whether enrollments are kept in the Sensei 4.x HPPS progress table. Sensei creates the
+	 * table on every site, so it counts only when it holds course progress.
+	 *
+	 * @return bool
+	 */
+	private function uses_progress_table(): bool {
+		global $wpdb;
+
+		if ( ! $this->has_progress_table() ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name only.
+		return (bool) $wpdb->get_var( "SELECT 1 FROM {$wpdb->prefix}sensei_lms_progress WHERE type = 'course' AND user_id > 0 LIMIT 1" );
 	}
 
 	/**

@@ -23,6 +23,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class StudentProgress implements StudentProgressInterface {
 
 	/**
+	 * Tutor question types graded by the instructor, as Tutor's QuizModel::get_manual_review_types().
+	 *
+	 * @var string[]
+	 */
+	const MANUAL_REVIEW_TYPES = array( 'open_ended', 'short_answer' );
+
+	/**
 	 * Migrate student progress for a course or user.
 	 *
 	 * @since 2.3.0
@@ -400,11 +407,17 @@ class StudentProgress implements StudentProgressInterface {
 		$quiz_in     = implode( ',', array_map( 'intval', $quiz_ids ) );
 
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Table names and integer lists only.
+		// The quiz progress row holds when the student started the quiz.
+		$progress_table = $wpdb->prefix . 'sensei_lms_progress';
+		$started_select = $this->table_exists( $progress_table )
+			? "(SELECT p.started_at FROM {$progress_table} p WHERE p.type = 'quiz' AND p.post_id = s.quiz_id AND p.user_id = s.user_id LIMIT 1)"
+			: 'NULL';
+
 		$rows = $wpdb->get_results(
-			"SELECT id, quiz_id, user_id, final_grade, created_at, updated_at
-			FROM {$submissions_table}
-			WHERE quiz_id IN ({$quiz_in}) AND user_id > 0{$user_clause}
-			ORDER BY id ASC"
+			"SELECT s.id, s.quiz_id, s.user_id, s.final_grade, s.created_at, {$started_select} AS started_at
+			FROM {$submissions_table} s
+			WHERE s.quiz_id IN ({$quiz_in}) AND s.user_id > 0{$user_clause}
+			ORDER BY s.id ASC"
 		);
 
 		if ( empty( $rows ) ) {
@@ -412,24 +425,29 @@ class StudentProgress implements StudentProgressInterface {
 		}
 
 		$answers_by_submission = array();
+		$submitted_at          = array();
 		if ( $this->table_exists( $answers_table ) ) {
 			$submission_in = implode( ',', array_map( 'intval', wp_list_pluck( $rows, 'id' ) ) );
-			$points_select = $this->table_exists( $grades_table ) ? 'g.points' : 'NULL';
+			$points_select = $this->table_exists( $grades_table ) ? 'g.points, g.feedback' : 'NULL AS points, NULL AS feedback';
 			$grades_join   = $this->table_exists( $grades_table )
 				? "LEFT JOIN {$grades_table} g ON g.answer_id = a.id AND g.question_id = a.question_id"
 				: '';
 
 			$answer_rows = $wpdb->get_results(
-				"SELECT a.submission_id, a.question_id, a.value, {$points_select} AS points
+				"SELECT a.submission_id, a.question_id, a.value, a.created_at, {$points_select}
 				FROM {$answers_table} a {$grades_join}
 				WHERE a.submission_id IN ({$submission_in})
 				ORDER BY a.id ASC"
 			);
 
 			foreach ( $answer_rows as $answer_row ) {
+				$submission_id                  = (int) $answer_row->submission_id;
+				$submitted_at[ $submission_id ] = max( $submitted_at[ $submission_id ] ?? '', (string) $answer_row->created_at );
+
 				$answers_by_submission[ (int) $answer_row->submission_id ][ (int) $answer_row->question_id ] = array(
-					'value'  => $this->decode_answer( $answer_row->value ),
-					'points' => null !== $answer_row->points ? (float) $answer_row->points : null,
+					'value'    => $this->decode_answer( $answer_row->value ),
+					'points'   => null !== $answer_row->points ? (float) $answer_row->points : null,
+					'feedback' => $this->decode_feedback( $answer_row->feedback ),
 				);
 			}
 		}
@@ -437,13 +455,17 @@ class StudentProgress implements StudentProgressInterface {
 
 		$attempts = array();
 		foreach ( $rows as $row ) {
-			$answers = $answers_by_submission[ (int) $row->id ] ?? array();
+			$answers  = $answers_by_submission[ (int) $row->id ] ?? array();
+			$ended_at = $submitted_at[ (int) $row->id ] ?? (string) $row->created_at;
+			$started  = ! empty( $row->started_at ) && $row->started_at <= $ended_at ? (string) $row->started_at : (string) $row->created_at;
 
 			$attempts[] = array(
 				'quiz_id'    => (int) $row->quiz_id,
 				'user_id'    => (int) $row->user_id,
-				'started_at' => (string) $row->created_at,
-				'ended_at'   => (string) ( $row->updated_at ? $row->updated_at : $row->created_at ),
+				// Started when the quiz was opened, ended when the answers were saved (not when
+				// graded). Sensei's tables store UTC; Tutor stores site time.
+				'started_at' => get_date_from_gmt( $started ),
+				'ended_at'   => get_date_from_gmt( $ended_at ),
 				'grade'      => null !== $row->final_grade ? (float) $row->final_grade : null,
 				'source_key' => '_sensei_submission_id',
 				'source_id'  => (int) $row->id,
@@ -464,7 +486,7 @@ class StudentProgress implements StudentProgressInterface {
 	 * @param int   $user_id  Optional student user ID. 0 = all students.
 	 * @return array[] Attempts: quiz_id, user_id, started_at, ended_at, grade (percentage, or null
 	 *                 when not graded yet), source_key and source_id (the Sensei record), asked
-	 *                 (Sensei question IDs) and answers (Sensei question ID => value, points).
+	 *                 (Sensei question IDs) and answers (Sensei question ID => value, points, feedback).
 	 */
 	private function get_comment_attempts( array $quiz_ids, int $user_id ): array {
 		global $wpdb;
@@ -502,11 +524,13 @@ class StudentProgress implements StudentProgressInterface {
 			$comment_id  = (int) $comment->comment_ID;
 			$answers_map = get_comment_meta( $comment_id, 'quiz_answers', true );
 			$grades_map  = get_comment_meta( $comment_id, 'quiz_grades', true );
+			$feedback    = get_comment_meta( $comment_id, 'quiz_answers_feedback', true );
 			$asked_csv   = (string) get_comment_meta( $comment_id, 'questions_asked', true );
 			$grade       = get_comment_meta( $comment_id, 'grade', true );
 
 			$answers_map = is_array( $answers_map ) ? $answers_map : array();
 			$grades_map  = is_array( $grades_map ) ? $grades_map : array();
+			$feedback    = is_array( $feedback ) ? $feedback : array();
 
 			// A lesson status without quiz data is a lesson completion, not a quiz submission.
 			if ( empty( $answers_map ) && '' === $asked_csv && ! is_numeric( $grade ) ) {
@@ -516,18 +540,20 @@ class StudentProgress implements StudentProgressInterface {
 			$answers = array();
 			foreach ( $answers_map as $question_id => $value ) {
 				$answers[ (int) $question_id ] = array(
-					'value'  => $this->decode_answer( $value ),
-					'points' => isset( $grades_map[ $question_id ] ) && is_numeric( $grades_map[ $question_id ] ) ? (float) $grades_map[ $question_id ] : null,
+					'value'    => $this->decode_answer( $value ),
+					'points'   => isset( $grades_map[ $question_id ] ) && is_numeric( $grades_map[ $question_id ] ) ? (float) $grades_map[ $question_id ] : null,
+					'feedback' => $this->decode_feedback( $feedback[ $question_id ] ?? '' ),
 				);
 			}
 
 			$asked = '' !== $asked_csv ? array_filter( array_map( 'intval', explode( ',', $asked_csv ) ) ) : array_keys( $answers );
-			$start = (string) get_comment_meta( $comment_id, 'start', true );
 
 			$attempts[] = array(
 				'quiz_id'    => $quiz_by_lesson[ (int) $comment->comment_post_ID ],
 				'user_id'    => (int) $comment->user_id,
-				'started_at' => '' !== $start ? $start : (string) $comment->comment_date,
+				// Comment storage keeps no quiz start or submission time: the 'start' meta is when the
+				// lesson began. The comment date, its last status change, is the closest record.
+				'started_at' => (string) $comment->comment_date,
 				'ended_at'   => (string) $comment->comment_date,
 				'grade'      => is_numeric( $grade ) ? (float) $grade : null,
 				'source_key' => '_sensei_lesson_status_id',
@@ -584,6 +610,7 @@ class StudentProgress implements StudentProgressInterface {
 
 		$passmark = 80;
 		$opts     = get_post_meta( $quiz_id, 'tutor_quiz_option', true );
+		$opts     = is_array( $opts ) ? $opts : array();
 		if ( ! empty( $opts['passing_grade'] ) ) {
 			$passmark = (int) $opts['passing_grade'];
 		}
@@ -603,6 +630,21 @@ class StudentProgress implements StudentProgressInterface {
 		$started_at = '' !== $attempt['started_at'] ? $attempt['started_at'] : $now;
 		$ended_at   = '' !== $attempt['ended_at'] ? $attempt['ended_at'] : $started_at;
 
+		// Skipped questions are asked but not answered; an instructor grade on a
+		// manual-review answer means Sensei's submission was reviewed by hand.
+		$answered_count  = 0;
+		$manually_graded = false;
+		foreach ( $attempt['answers'] as $sensei_question_id => $answer ) {
+			if ( ! $this->is_empty_answer( $answer['value'] ) ) {
+				++$answered_count;
+			}
+			$tutor_question = $question_map[ $sensei_question_id ] ?? null;
+			if ( $tutor_question && null !== $answer['points'] && in_array( $tutor_question->question_type, self::MANUAL_REVIEW_TYPES, true ) ) {
+				$manually_graded = true;
+			}
+		}
+		$is_manually_reviewed = ! $is_pending && $manually_graded;
+
 		$inserted = $wpdb->insert(
 			$wpdb->prefix . 'tutor_quiz_attempts',
 			array(
@@ -610,21 +652,53 @@ class StudentProgress implements StudentProgressInterface {
 				'quiz_id'                  => $quiz_id,
 				'user_id'                  => $attempt['user_id'],
 				'total_questions'          => $total_questions,
-				'total_answered_questions' => count( $attempt['answers'] ),
+				'total_answered_questions' => $answered_count,
 				'total_marks'              => $total_marks > 0 ? $total_marks : 100.00,
 				'earned_marks'             => $earned_marks,
-				'attempt_info'             => maybe_serialize( array( $attempt['source_key'] => $attempt['source_id'] ) ),
+				'attempt_info'             => maybe_serialize( $this->get_attempt_info( $opts, $attempt ) ),
 				'attempt_status'           => $is_pending ? 'review_required' : 'attempt_ended',
 				'attempt_ip'               => '',
 				'attempt_started_at'       => $started_at,
 				'attempt_ended_at'         => $ended_at,
-				'is_manually_reviewed'     => 0,
+				'is_manually_reviewed'     => $is_manually_reviewed ? 1 : 0,
+				'manually_reviewed_at'     => $is_manually_reviewed ? get_gmt_from_date( $ended_at ) : null,
 				'result'                   => $result,
 			),
-			array( '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
+			array( '%d', '%d', '%d', '%d', '%d', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' )
 		);
 
 		return $inserted ? (int) $wpdb->insert_id : 0;
+	}
+
+	/**
+	 * Build attempt_info as Tutor writes it when an attempt starts: a snapshot of the
+	 * quiz options, which review pages and result recalculation read (passing_grade).
+	 * The Sensei source ID is added so re-runs can find the attempt.
+	 *
+	 * @param array $quiz_options The quiz's tutor_quiz_option.
+	 * @param array $attempt      Attempt, as get_comment_attempts() describes it.
+	 * @return array
+	 */
+	private function get_attempt_info( array $quiz_options, array $attempt ): array {
+		$time_limit = $quiz_options['time_limit'] ?? array();
+		if ( is_array( $time_limit ) ) {
+			$multipliers = array(
+				'seconds' => 1,
+				'minutes' => MINUTE_IN_SECONDS,
+				'hours'   => HOUR_IN_SECONDS,
+				'days'    => DAY_IN_SECONDS,
+				'weeks'   => WEEK_IN_SECONDS,
+			);
+			$time_value  = (int) ( $time_limit['time_value'] ?? 0 );
+			$time_type   = (string) ( $time_limit['time_type'] ?? 'minutes' );
+
+			$time_limit['time_limit_seconds'] = $time_value * ( $multipliers[ $time_type ] ?? MINUTE_IN_SECONDS );
+			$quiz_options['time_limit']       = $time_limit;
+		}
+
+		$quiz_options[ $attempt['source_key'] ] = (int) $attempt['source_id'];
+
+		return $quiz_options;
 	}
 
 	/**
@@ -707,7 +781,8 @@ class StudentProgress implements StudentProgressInterface {
 			return;
 		}
 
-		$existing = array_map(
+		$feedback_map = array();
+		$existing     = array_map(
 			'intval',
 			$wpdb->get_col(
 				$wpdb->prepare(
@@ -740,25 +815,156 @@ class StudentProgress implements StudentProgressInterface {
 			}
 
 			$question_mark = (float) $tutor_question->question_mark;
-			$points        = $answer['points'];
-			$achieved_mark = null !== $points ? $points : 0.0;
+			$given_answer  = $this->format_given_answer( $answer['value'], $tutor_question );
+			$is_manual     = in_array( $tutor_question->question_type, self::MANUAL_REVIEW_TYPES, true );
 
-			$wpdb->insert(
+			if ( null !== $answer['points'] ) {
+				// Graded in Sensei, automatically or by the instructor.
+				$achieved_mark = (float) $answer['points'];
+				$is_correct    = $achieved_mark > 0 ? 1 : 0;
+			} elseif ( $is_manual ) {
+				// Awaiting instructor review, as Tutor stores it.
+				$achieved_mark = 0.0;
+				$is_correct    = null;
+			} else {
+				// Not graded in Sensei (a manually graded quiz): Tutor grades these types on submission.
+				$is_correct    = $this->is_given_answer_correct( $given_answer, $tutor_question ) ? 1 : 0;
+				$achieved_mark = $is_correct ? $question_mark : 0.0;
+			}
+
+			$inserted = $wpdb->insert(
 				$wpdb->prefix . 'tutor_quiz_attempt_answers',
 				array(
 					'user_id'         => $attempt['user_id'],
 					'quiz_id'         => $attempt['quiz_id'],
 					'question_id'     => $tutor_question_id,
 					'quiz_attempt_id' => $attempt_id,
-					'given_answer'    => $this->format_given_answer( $answer['value'], $tutor_question ),
+					'given_answer'    => $given_answer,
 					'question_mark'   => $question_mark,
 					'achieved_mark'   => $achieved_mark,
 					'minus_mark'      => 0,
-					'is_correct'      => $achieved_mark > 0 ? 1 : 0,
+					'is_correct'      => $is_correct,
 				),
 				array( '%d', '%d', '%d', '%d', '%s', '%f', '%f', '%d', '%d' )
 			);
+
+			if ( $inserted && '' !== ( $answer['feedback'] ?? '' ) ) {
+				$feedback_map[ (int) $wpdb->insert_id ] = $answer['feedback'];
+			}
 		}
+
+		$this->save_attempt_feedback( $attempt_id, $feedback_map );
+
+		// A pending attempt carries the marks of its automatically graded answers, as in Tutor.
+		if ( null === $attempt['grade'] ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$wpdb->prefix}tutor_quiz_attempts
+					SET earned_marks = (
+						SELECT COALESCE(SUM(achieved_mark), 0) FROM {$wpdb->prefix}tutor_quiz_attempt_answers WHERE quiz_attempt_id = %d
+					)
+					WHERE attempt_id = %d",
+					$attempt_id,
+					$attempt_id
+				)
+			);
+		}
+	}
+
+	/**
+	 * Store Sensei's per-question instructor feedback where Tutor reads it:
+	 * attempt_info['question_feedback'], keyed by attempt answer ID.
+	 *
+	 * @param int                $attempt_id   Tutor attempt ID.
+	 * @param array<int, string> $feedback_map Feedback keyed by attempt answer ID.
+	 * @return void
+	 */
+	private function save_attempt_feedback( int $attempt_id, array $feedback_map ): void {
+		global $wpdb;
+
+		if ( empty( $feedback_map ) ) {
+			return;
+		}
+
+		$attempt_info = maybe_unserialize(
+			(string) $wpdb->get_var(
+				$wpdb->prepare( "SELECT attempt_info FROM {$wpdb->prefix}tutor_quiz_attempts WHERE attempt_id = %d", $attempt_id )
+			)
+		);
+		$attempt_info = is_array( $attempt_info ) ? $attempt_info : array();
+
+		$existing                          = is_array( $attempt_info['question_feedback'] ?? null ) ? $attempt_info['question_feedback'] : array();
+		$attempt_info['question_feedback'] = $existing + $feedback_map;
+
+		$wpdb->update(
+			$wpdb->prefix . 'tutor_quiz_attempts',
+			array( 'attempt_info' => maybe_serialize( $attempt_info ) ),
+			array( 'attempt_id' => $attempt_id ),
+			array( '%s' ),
+			array( '%d' )
+		);
+	}
+
+	/**
+	 * Grade a migrated answer the way Tutor grades it on submission.
+	 *
+	 * @param string $given_answer   Answer in Tutor's given_answer format.
+	 * @param object $tutor_question Row from build_question_map().
+	 * @return bool
+	 */
+	private function is_given_answer_correct( string $given_answer, $tutor_question ): bool {
+		global $wpdb;
+
+		$options = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT answer_id, is_correct, answer_two_gap_match FROM {$wpdb->prefix}tutor_quiz_question_answers WHERE belongs_question_id = %d",
+				(int) $tutor_question->question_id
+			)
+		);
+
+		switch ( $tutor_question->question_type ) {
+			case 'true_false':
+			case 'single_choice':
+				foreach ( $options as $option ) {
+					if ( (string) $option->answer_id === $given_answer ) {
+						return (bool) $option->is_correct;
+					}
+				}
+				return false;
+
+			case 'multiple_choice':
+				$given   = array_map( 'strval', (array) maybe_unserialize( $given_answer ) );
+				$correct = array();
+				foreach ( $options as $option ) {
+					if ( $option->is_correct ) {
+						$correct[] = (string) $option->answer_id;
+					}
+				}
+				sort( $given );
+				sort( $correct );
+				return ! empty( $correct ) && $given === $correct;
+
+			case 'fill_in_the_blank':
+				$gaps  = array_map( 'trim', explode( '|', (string) ( $options[0]->answer_two_gap_match ?? '' ) ) );
+				$given = array_map( 'trim', array_map( 'strval', (array) maybe_unserialize( $given_answer ) ) );
+				return array_map( 'strtolower', $gaps ) === array_map( 'strtolower', $given );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a Sensei answer is empty (the question was skipped).
+	 *
+	 * @param mixed $value Decoded Sensei answer.
+	 * @return bool
+	 */
+	private function is_empty_answer( $value ): bool {
+		if ( is_array( $value ) ) {
+			return '' === trim( implode( '', array_map( 'strval', $value ) ) );
+		}
+
+		return '' === trim( (string) $value );
 	}
 
 	/**
@@ -822,6 +1028,23 @@ class StudentProgress implements StudentProgressInterface {
 		}
 
 		return wp_kses_post( (string) $value );
+	}
+
+	/**
+	 * Decode instructor feedback as Sensei stores it: base64 text.
+	 *
+	 * @param mixed $value Stored feedback.
+	 * @return string
+	 */
+	private function decode_feedback( $value ): string {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return '';
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Sensei's feedback encoding.
+		$decoded = base64_decode( $value, true );
+
+		return wp_kses_post( false === $decoded ? $value : $decoded );
 	}
 
 	/**
