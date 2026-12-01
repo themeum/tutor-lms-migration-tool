@@ -49,7 +49,7 @@ class QuestionMigrator {
 			return 0;
 		}
 
-		$questions = $this->get_sensei_questions( $sensei_quiz_id );
+		$questions = $this->expand_category_questions( $sensei_quiz_id, $this->get_sensei_questions( $sensei_quiz_id ) );
 		if ( empty( $questions ) ) {
 			return 0;
 		}
@@ -167,6 +167,90 @@ class QuestionMigrator {
 		);
 
 		return $questions;
+	}
+
+	/**
+	 * Replace each Sensei category placeholder ('multiple_question') with every question of its category.
+	 *
+	 * Sensei draws "N questions from category X" at random when a student opens the quiz. Tutor LMS has no
+	 * equivalent, so all the category's questions are migrated in the placeholder's position. The selection
+	 * follows Sensei's own: published questions in the category (child categories included), excluding those
+	 * already in the quiz, and only the quiz author's own questions when the author is not an administrator.
+	 *
+	 * @param int        $quiz_id   Sensei quiz post ID.
+	 * @param \WP_Post[] $questions Ordered quiz questions and category placeholders.
+	 * @return \WP_Post[] Ordered questions, with no placeholders.
+	 */
+	private function expand_category_questions( int $quiz_id, array $questions ): array {
+		$seen = array();
+		foreach ( $questions as $question ) {
+			if ( 'question' === $question->post_type ) {
+				$seen[ (int) $question->ID ] = true;
+			}
+		}
+
+		$quiz_author = (int) get_post_field( 'post_author', $quiz_id );
+
+		/** This filter is documented in sensei-lms/includes/class-sensei-lesson.php */
+		$filter_by_author = $quiz_author > 0
+			&& apply_filters( 'sensei_filter_category_questions_by_author', true, $quiz_id )
+			&& ! user_can( $quiz_author, 'manage_options' );
+
+		$expanded = array();
+		foreach ( $questions as $question ) {
+			if ( 'multiple_question' !== $question->post_type ) {
+				$expanded[] = $question;
+				continue;
+			}
+
+			$category_id = (int) get_post_meta( $question->ID, 'category', true );
+			$category    = $category_id ? get_term( $category_id, 'question-category' ) : null;
+
+			if ( ! $category instanceof \WP_Term ) {
+				ErrorHandler::set_error(
+					'quiz',
+					sprintf(
+						/* translators: 1: Sensei category question ID, 2: Sensei quiz ID */
+						__( 'Skipped category question #%1$d in quiz #%2$d: its question category no longer exists.', 'tutor-lms-migration-tool' ),
+						(int) $question->ID,
+						$quiz_id
+					)
+				);
+				continue;
+			}
+
+			$args = array(
+				'post_type'        => 'question',
+				'post_status'      => 'publish',
+				'posts_per_page'   => -1,
+				'orderby'          => array(
+					'date' => 'ASC',
+					'ID'   => 'ASC',
+				),
+				'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- One query per category placeholder.
+					array(
+						'taxonomy' => 'question-category',
+						'field'    => 'term_id',
+						'terms'    => $category->term_id,
+					),
+				),
+				'suppress_filters' => true,
+			);
+
+			if ( $filter_by_author ) {
+				$args['author'] = $quiz_author;
+			}
+
+			foreach ( get_posts( $args ) as $category_question ) {
+				if ( isset( $seen[ (int) $category_question->ID ] ) ) {
+					continue;
+				}
+				$seen[ (int) $category_question->ID ] = true;
+				$expanded[]                           = $category_question;
+			}
+		}
+
+		return $expanded;
 	}
 
 	/**

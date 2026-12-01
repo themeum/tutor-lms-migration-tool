@@ -10,6 +10,7 @@
 
 namespace Themeum\TutorLMSMigrationTool\SenseiMigration;
 
+use Themeum\TutorLMSMigrationTool\ErrorHandler;
 use Themeum\TutorLMSMigrationTool\Interfaces\StudentProgress as StudentProgressInterface;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -298,13 +299,14 @@ class StudentProgress implements StudentProgressInterface {
 		// wp_insert_comment() failed — user meta was updated but comment record was not created.
 		return false;
 	}
-
 	/**
-	 * Migrate quiz attempts from Sensei 4.x submissions table to Tutor LMS.
+	 * Migrate quiz attempts from Sensei to Tutor LMS.
 	 *
-	 * Each Sensei submission row is migrated as a separate Tutor attempt, preserving
-	 * full attempt history. The Sensei submission ID is stored in attempt_info to
-	 * guarantee per-submission idempotency on re-runs.
+	 * Sensei keeps one submission per student per quiz, either in its own tables
+	 * (sensei_lms_quiz_submissions / _answers / _grades) or in meta of the student's
+	 * 'sensei_lesson_status' comment. Both are read; a submission found in the tables
+	 * wins over the comment copy Sensei may keep of it. The Sensei source ID is stored
+	 * in attempt_info so re-runs do not duplicate attempts.
 	 *
 	 * @since 2.3.0
 	 *
@@ -313,20 +315,13 @@ class StudentProgress implements StudentProgressInterface {
 	 * @return int Number of quiz attempts migrated.
 	 */
 	public function migrate_quiz_attempts( int $course_id, int $user_id = 0 ): int {
-		global $wpdb;
-
-		$submissions_table    = $wpdb->prefix . 'sensei_lms_quiz_submissions';
-		$answers_table        = $wpdb->prefix . 'sensei_lms_quiz_submission_answers';
-		$use_hpps             = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $submissions_table ) ) === $submissions_table;
-		$answers_table_exists = $use_hpps && $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $answers_table ) ) === $answers_table;
-
-		$quizzes = get_posts(
+		$quiz_ids = get_posts(
 			array(
 				'post_type'      => array( 'quiz', tutor()->quiz_post_type ),
 				'post_status'    => 'any',
 				'posts_per_page' => -1,
 				'fields'         => 'ids',
-				'meta_query'     => array(
+				'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Limited to one course's quizzes.
 					array(
 						'key'   => '_tutor_course_id_for_quiz',
 						'value' => $course_id,
@@ -335,94 +330,48 @@ class StudentProgress implements StudentProgressInterface {
 			)
 		);
 
-		if ( empty( $quizzes ) ) {
+		if ( empty( $quiz_ids ) ) {
 			return 0;
 		}
 
-		$migrated_count = 0;
-		$user_clause    = $user_id > 0 ? $wpdb->prepare( ' AND user_id = %d', $user_id ) : '';
-		$format_ids     = implode( ',', array_map( 'intval', $quizzes ) );
+		$quiz_ids = array_map( 'intval', $quiz_ids );
+		$attempts = $this->get_table_attempts( $quiz_ids, $user_id );
 
-		$attempts = array();
-
-		if ( $use_hpps ) {
-			// HPPS: each submissions row = one attempt, preserving full attempt history.
-			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-			$attempts = $wpdb->get_results(
-				"SELECT id AS submission_id, quiz_id, user_id, final_grade, created_at AS attempt_date
-				FROM {$submissions_table}
-				WHERE quiz_id IN ({$format_ids})
-				AND user_id > 0" . $user_clause . '
-				ORDER BY id ASC'
-			);
-			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+		$in_tables = array();
+		foreach ( $attempts as $attempt ) {
+			$in_tables[ $attempt['quiz_id'] . ':' . $attempt['user_id'] ] = true;
 		}
 
-		// Fallback: Sensei default comment-based quiz status storage.
-		// Each comment_type='sensei_quiz_status' row = one completed quiz attempt.
-		// Grade is stored in commentmeta with key 'grade' as a percentage.
-		if ( empty( $attempts ) ) {
-			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-			$comment_rows = $wpdb->get_results(
-				"SELECT c.comment_ID AS submission_id, c.comment_post_ID AS quiz_id,
-					c.user_id, c.comment_date AS attempt_date
-				FROM {$wpdb->comments} c
-				WHERE c.comment_type = 'sensei_quiz_status'
-				AND c.comment_post_ID IN ({$format_ids})
-				AND c.user_id > 0" . $user_clause . '
-				ORDER BY c.comment_ID ASC'
-			);
-			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-
-			foreach ( $comment_rows as $cr ) {
-				$grade_pct         = (float) get_comment_meta( (int) $cr->submission_id, 'grade', true );
-				$cr->final_grade   = $grade_pct;
-				$cr->submission_id = 0; // No HPPS submission — no per-answer data available.
-				$attempts[]        = $cr;
+		foreach ( $this->get_comment_attempts( $quiz_ids, $user_id ) as $attempt ) {
+			if ( ! isset( $in_tables[ $attempt['quiz_id'] . ':' . $attempt['user_id'] ] ) ) {
+				$attempts[] = $attempt;
 			}
 		}
 
-		if ( ! empty( $attempts ) ) {
-			// Build question maps per quiz once to avoid per-answer SQL LIKE lookups.
-			$question_maps = array();
+		$migrated_count = 0;
+		$question_maps  = array();
 
-			foreach ( $attempts as $row ) {
-				$qid                  = (int) $row->quiz_id;
-				$uid                  = (int) $row->user_id;
-				$sensei_submission_id = (int) $row->submission_id;
-				$attempt_date         = ! empty( $row->attempt_date ) ? $row->attempt_date : current_time( 'mysql' );
-				$grade                = null !== $row->final_grade ? (float) $row->final_grade : 0.0;
+		foreach ( $attempts as $attempt ) {
+			$quiz_id = $attempt['quiz_id'];
+			if ( ! isset( $question_maps[ $quiz_id ] ) ) {
+				$question_maps[ $quiz_id ] = $this->build_question_map( $quiz_id );
+			}
 
-				// Count how many answers Sensei actually recorded for this submission.
-				// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				$actual_answered = ( $sensei_submission_id > 0 && $answers_table_exists ) ? (int) $wpdb->get_var(
-					$wpdb->prepare(
-						"SELECT COUNT(*) FROM {$answers_table} WHERE submission_id = %d",
-						$sensei_submission_id
-					)
-				) : 0;
-				// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			// An existing attempt (interrupted migration) still gets any answers not yet written.
+			$attempt_id = $this->find_existing_attempt( $attempt );
+			$is_new     = false;
 
-				$attempt_id = $this->record_quiz_attempt( $qid, $course_id, $uid, $attempt_date, $grade, $sensei_submission_id, $actual_answered );
+			if ( ! $attempt_id ) {
+				$attempt_id = $this->record_quiz_attempt( $attempt, $course_id, $question_maps[ $quiz_id ] );
 				$is_new     = $attempt_id > 0;
+			}
 
-				// When the attempt already existed (interrupted migration), look up its ID
-				// so we can still migrate any answers that were not yet written.
-				if ( ! $is_new ) {
-					$attempt_id = $this->find_existing_attempt( $qid, $uid, $sensei_submission_id );
-				}
+			if ( $attempt_id > 0 ) {
+				$this->migrate_submission_answers( $attempt_id, $attempt, $question_maps[ $quiz_id ] );
+			}
 
-				if ( $attempt_id > 0 ) {
-					// Build the question map once per quiz ID to avoid repeated DB lookups.
-					if ( ! isset( $question_maps[ $qid ] ) ) {
-						$question_maps[ $qid ] = $this->build_question_map( $qid );
-					}
-					$this->migrate_submission_answers( $attempt_id, $sensei_submission_id, $qid, $uid, $question_maps[ $qid ] );
-				}
-
-				if ( $is_new ) {
-					++$migrated_count;
-				}
+			if ( $is_new ) {
+				++$migrated_count;
 			}
 		}
 
@@ -430,102 +379,245 @@ class StudentProgress implements StudentProgressInterface {
 	}
 
 	/**
+	 * Read quiz submissions, answers and grades from Sensei's tables.
+	 *
+	 * @param int[] $quiz_ids Quiz IDs.
+	 * @param int   $user_id  Optional student user ID. 0 = all students.
+	 * @return array[] Attempts, as described in get_comment_attempts().
+	 */
+	private function get_table_attempts( array $quiz_ids, int $user_id ): array {
+		global $wpdb;
+
+		$submissions_table = $wpdb->prefix . 'sensei_lms_quiz_submissions';
+		$answers_table     = $wpdb->prefix . 'sensei_lms_quiz_answers';
+		$grades_table      = $wpdb->prefix . 'sensei_lms_quiz_grades';
+
+		if ( ! $this->table_exists( $submissions_table ) ) {
+			return array();
+		}
+
+		$user_clause = $user_id > 0 ? $wpdb->prepare( ' AND user_id = %d', $user_id ) : '';
+		$quiz_in     = implode( ',', array_map( 'intval', $quiz_ids ) );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Table names and integer lists only.
+		$rows = $wpdb->get_results(
+			"SELECT id, quiz_id, user_id, final_grade, created_at, updated_at
+			FROM {$submissions_table}
+			WHERE quiz_id IN ({$quiz_in}) AND user_id > 0{$user_clause}
+			ORDER BY id ASC"
+		);
+
+		if ( empty( $rows ) ) {
+			return array();
+		}
+
+		$answers_by_submission = array();
+		if ( $this->table_exists( $answers_table ) ) {
+			$submission_in = implode( ',', array_map( 'intval', wp_list_pluck( $rows, 'id' ) ) );
+			$points_select = $this->table_exists( $grades_table ) ? 'g.points' : 'NULL';
+			$grades_join   = $this->table_exists( $grades_table )
+				? "LEFT JOIN {$grades_table} g ON g.answer_id = a.id AND g.question_id = a.question_id"
+				: '';
+
+			$answer_rows = $wpdb->get_results(
+				"SELECT a.submission_id, a.question_id, a.value, {$points_select} AS points
+				FROM {$answers_table} a {$grades_join}
+				WHERE a.submission_id IN ({$submission_in})
+				ORDER BY a.id ASC"
+			);
+
+			foreach ( $answer_rows as $answer_row ) {
+				$answers_by_submission[ (int) $answer_row->submission_id ][ (int) $answer_row->question_id ] = array(
+					'value'  => $this->decode_answer( $answer_row->value ),
+					'points' => null !== $answer_row->points ? (float) $answer_row->points : null,
+				);
+			}
+		}
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+
+		$attempts = array();
+		foreach ( $rows as $row ) {
+			$answers = $answers_by_submission[ (int) $row->id ] ?? array();
+
+			$attempts[] = array(
+				'quiz_id'    => (int) $row->quiz_id,
+				'user_id'    => (int) $row->user_id,
+				'started_at' => (string) $row->created_at,
+				'ended_at'   => (string) ( $row->updated_at ? $row->updated_at : $row->created_at ),
+				'grade'      => null !== $row->final_grade ? (float) $row->final_grade : null,
+				'source_key' => '_sensei_submission_id',
+				'source_id'  => (int) $row->id,
+				// Sensei's tables record the questions asked as the answer rows.
+				'asked'      => array_keys( $answers ),
+				'answers'    => $answers,
+			);
+		}
+
+		return $attempts;
+	}
+
+	/**
+	 * Read quiz submissions from Sensei's comment storage: meta of the student's
+	 * 'sensei_lesson_status' comment on the quiz's lesson.
+	 *
+	 * @param int[] $quiz_ids Quiz IDs.
+	 * @param int   $user_id  Optional student user ID. 0 = all students.
+	 * @return array[] Attempts: quiz_id, user_id, started_at, ended_at, grade (percentage, or null
+	 *                 when not graded yet), source_key and source_id (the Sensei record), asked
+	 *                 (Sensei question IDs) and answers (Sensei question ID => value, points).
+	 */
+	private function get_comment_attempts( array $quiz_ids, int $user_id ): array {
+		global $wpdb;
+
+		$quiz_by_lesson = array();
+		foreach ( $quiz_ids as $quiz_id ) {
+			$lesson_id = (int) get_post_meta( $quiz_id, '_tutor_lesson_id_for_quiz', true );
+			if ( ! $lesson_id ) {
+				$lesson_id = (int) get_post_meta( $quiz_id, '_quiz_lesson', true );
+			}
+			if ( $lesson_id ) {
+				$quiz_by_lesson[ $lesson_id ] = $quiz_id;
+			}
+		}
+
+		if ( empty( $quiz_by_lesson ) ) {
+			return array();
+		}
+
+		$user_clause = $user_id > 0 ? $wpdb->prepare( ' AND user_id = %d', $user_id ) : '';
+		$lesson_in   = implode( ',', array_map( 'intval', array_keys( $quiz_by_lesson ) ) );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Integer lists only.
+		$comments = $wpdb->get_results(
+			"SELECT comment_ID, comment_post_ID, user_id, comment_date
+			FROM {$wpdb->comments}
+			WHERE comment_type = 'sensei_lesson_status'
+			AND comment_post_ID IN ({$lesson_in}) AND user_id > 0{$user_clause}
+			ORDER BY comment_ID ASC"
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+
+		$attempts = array();
+		foreach ( $comments as $comment ) {
+			$comment_id  = (int) $comment->comment_ID;
+			$answers_map = get_comment_meta( $comment_id, 'quiz_answers', true );
+			$grades_map  = get_comment_meta( $comment_id, 'quiz_grades', true );
+			$asked_csv   = (string) get_comment_meta( $comment_id, 'questions_asked', true );
+			$grade       = get_comment_meta( $comment_id, 'grade', true );
+
+			$answers_map = is_array( $answers_map ) ? $answers_map : array();
+			$grades_map  = is_array( $grades_map ) ? $grades_map : array();
+
+			// A lesson status without quiz data is a lesson completion, not a quiz submission.
+			if ( empty( $answers_map ) && '' === $asked_csv && ! is_numeric( $grade ) ) {
+				continue;
+			}
+
+			$answers = array();
+			foreach ( $answers_map as $question_id => $value ) {
+				$answers[ (int) $question_id ] = array(
+					'value'  => $this->decode_answer( $value ),
+					'points' => isset( $grades_map[ $question_id ] ) && is_numeric( $grades_map[ $question_id ] ) ? (float) $grades_map[ $question_id ] : null,
+				);
+			}
+
+			$asked = '' !== $asked_csv ? array_filter( array_map( 'intval', explode( ',', $asked_csv ) ) ) : array_keys( $answers );
+			$start = (string) get_comment_meta( $comment_id, 'start', true );
+
+			$attempts[] = array(
+				'quiz_id'    => $quiz_by_lesson[ (int) $comment->comment_post_ID ],
+				'user_id'    => (int) $comment->user_id,
+				'started_at' => '' !== $start ? $start : (string) $comment->comment_date,
+				'ended_at'   => (string) $comment->comment_date,
+				'grade'      => is_numeric( $grade ) ? (float) $grade : null,
+				'source_key' => '_sensei_lesson_status_id',
+				'source_id'  => $comment_id,
+				'asked'      => array_values( $asked ),
+				'answers'    => $answers,
+			);
+		}
+
+		return $attempts;
+	}
+
+	/**
 	 * Record a single quiz attempt into tutor_quiz_attempts table.
 	 *
-	 * Uses the Sensei submission ID stored in attempt_info for per-submission
-	 * idempotency, allowing multiple attempts per user per quiz.
+	 * Totals count the questions the student was asked, not every question of the
+	 * quiz: a quiz migrated from Sensei category questions holds the whole category.
 	 *
 	 * @since 2.3.0
 	 *
-	 * @param int    $quiz_id              Tutor quiz ID.
-	 * @param int    $course_id            Course ID.
-	 * @param int    $user_id              Student User ID.
-	 * @param string $attempt_date         Date string.
-	 * @param float  $grade                Grade percentage from Sensei submission (0–100).
-	 * @param int    $sensei_submission_id Sensei submission primary key for idempotency.
-	 * @return int Inserted attempt_id on success, 0 if already exists or on failure.
+	 * @param array $attempt      Attempt, as get_comment_attempts() describes it.
+	 * @param int   $course_id    Course ID.
+	 * @param array $question_map Map from build_question_map().
+	 * @return int Inserted attempt_id on success, 0 on failure.
 	 */
-	public function record_quiz_attempt( int $quiz_id, int $course_id, int $user_id, string $attempt_date = '', float $grade = 0.0, int $sensei_submission_id = 0, int $actual_answered = -1 ): int {
+	private function record_quiz_attempt( array $attempt, int $course_id, array $question_map ): int {
 		global $wpdb;
 
-		// Per-submission idempotency: check if this exact Sensei submission was already imported.
-		if ( $sensei_submission_id > 0 ) {
-			$marker   = $wpdb->esc_like( '"_sensei_submission_id";i:' . $sensei_submission_id . ';' );
-			$existing = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT attempt_id FROM {$wpdb->prefix}tutor_quiz_attempts
-					WHERE quiz_id = %d AND user_id = %d AND attempt_info LIKE %s
-					LIMIT 1",
-					$quiz_id,
-					$user_id,
-					'%' . $marker . '%'
-				)
-			);
-		} else {
-			// Fallback: deduplicate by date when no submission ID is available.
-			$date     = ! empty( $attempt_date ) ? $attempt_date : current_time( 'mysql' );
-			$existing = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT attempt_id FROM {$wpdb->prefix}tutor_quiz_attempts
-					WHERE quiz_id = %d AND user_id = %d AND course_id = %d AND attempt_started_at = %s
-					LIMIT 1",
-					$quiz_id,
-					$user_id,
-					$course_id,
-					$date
-				)
-			);
+		$quiz_id         = $attempt['quiz_id'];
+		$total_questions = 0;
+		$total_marks     = 0.0;
+
+		foreach ( $attempt['asked'] as $sensei_question_id ) {
+			if ( isset( $question_map[ $sensei_question_id ] ) ) {
+				++$total_questions;
+				$total_marks += (float) $question_map[ $sensei_question_id ]->question_mark;
+			}
 		}
 
-		if ( $existing ) {
-			return 0;
+		// No record of the questions asked: count the whole quiz.
+		if ( 0 === $total_questions ) {
+			$questions_data = $wpdb->get_row(
+				$wpdb->prepare(
+					"SELECT COUNT(question_id) AS total_q, COALESCE(SUM(question_mark), 0) AS total_m
+					FROM {$wpdb->prefix}tutor_quiz_questions
+					WHERE quiz_id = %d",
+					$quiz_id
+				)
+			);
+
+			$total_questions = ! empty( $questions_data ) ? (int) $questions_data->total_q : 0;
+			$total_marks     = ! empty( $questions_data ) ? (float) $questions_data->total_m : 0.0;
 		}
 
-		// Calculate total questions and marks for this quiz.
-		$questions_data = $wpdb->get_row(
-			$wpdb->prepare(
-				"SELECT COUNT(question_id) AS total_q, COALESCE(SUM(question_mark), 0) AS total_m
-				FROM {$wpdb->prefix}tutor_quiz_questions
-				WHERE quiz_id = %d",
-				$quiz_id
-			)
-		);
-
-		$total_questions = ! empty( $questions_data ) ? (int) $questions_data->total_q : 0;
-		$total_marks     = ! empty( $questions_data ) ? (float) $questions_data->total_m : 0.00;
-
-		// Passmark threshold from quiz options.
 		$passmark = 80;
 		$opts     = get_post_meta( $quiz_id, 'tutor_quiz_option', true );
 		if ( ! empty( $opts['passing_grade'] ) ) {
 			$passmark = (int) $opts['passing_grade'];
 		}
 
-		// Convert Sensei percentage grade to earned marks.
-		$earned_marks = ( $grade > 0 && $total_marks > 0 ) ? ( $grade / 100 * $total_marks ) : (float) $grade;
-		$result       = ( $grade >= $passmark ) ? 'pass' : 'fail';
-		$date         = ! empty( $attempt_date ) ? $attempt_date : current_time( 'mysql' );
+		// Sensei leaves the grade empty while a submission awaits manual grading.
+		$grade        = $attempt['grade'];
+		$is_pending   = null === $grade;
+		$earned_marks = ( ! $is_pending && $total_marks > 0 ) ? ( $grade / 100 * $total_marks ) : 0.0;
 
-		$attempt_info = array( '_sensei_submission_id' => $sensei_submission_id );
+		if ( $is_pending ) {
+			$result = 'pending';
+		} else {
+			$result = $grade >= $passmark ? 'pass' : 'fail';
+		}
 
-		// Use the actual answer count when provided; fall back to total_questions.
-		$answered_count = $actual_answered >= 0 ? $actual_answered : $total_questions;
+		$now        = current_time( 'mysql' );
+		$started_at = '' !== $attempt['started_at'] ? $attempt['started_at'] : $now;
+		$ended_at   = '' !== $attempt['ended_at'] ? $attempt['ended_at'] : $started_at;
 
 		$inserted = $wpdb->insert(
 			$wpdb->prefix . 'tutor_quiz_attempts',
 			array(
 				'course_id'                => $course_id,
 				'quiz_id'                  => $quiz_id,
-				'user_id'                  => $user_id,
+				'user_id'                  => $attempt['user_id'],
 				'total_questions'          => $total_questions,
-				'total_answered_questions' => $answered_count,
+				'total_answered_questions' => count( $attempt['answers'] ),
 				'total_marks'              => $total_marks > 0 ? $total_marks : 100.00,
 				'earned_marks'             => $earned_marks,
-				'attempt_info'             => maybe_serialize( $attempt_info ),
-				'attempt_status'           => 'attempt_ended',
+				'attempt_info'             => maybe_serialize( array( $attempt['source_key'] => $attempt['source_id'] ) ),
+				'attempt_status'           => $is_pending ? 'review_required' : 'attempt_ended',
 				'attempt_ip'               => '',
-				'attempt_started_at'       => $date,
-				'attempt_ended_at'         => $date,
+				'attempt_started_at'       => $started_at,
+				'attempt_ended_at'         => $ended_at,
 				'is_manually_reviewed'     => 0,
 				'result'                   => $result,
 			),
@@ -536,37 +628,26 @@ class StudentProgress implements StudentProgressInterface {
 	}
 
 	/**
-	 * Look up an existing Tutor attempt by Sensei submission ID or by quiz/user/date.
+	 * Look up the Tutor attempt already migrated from a Sensei submission.
 	 *
-	 * Used when record_quiz_attempt() finds an existing row (returns 0) so that
-	 * migrate_submission_answers() can still run against the correct attempt_id.
-	 *
-	 * @param int $quiz_id              Tutor quiz ID.
-	 * @param int $user_id              Student user ID.
-	 * @param int $sensei_submission_id Sensei submission primary key.
+	 * @param array $attempt Attempt, as get_comment_attempts() describes it.
 	 * @return int Attempt ID, or 0 if not found.
 	 */
-	private function find_existing_attempt( int $quiz_id, int $user_id, int $sensei_submission_id ): int {
+	private function find_existing_attempt( array $attempt ): int {
 		global $wpdb;
 
-		if ( $sensei_submission_id > 0 ) {
-			$marker = $wpdb->esc_like( '"_sensei_submission_id";i:' . $sensei_submission_id . ';' );
-			$id     = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT attempt_id FROM {$wpdb->prefix}tutor_quiz_attempts
-					WHERE quiz_id = %d AND user_id = %d AND attempt_info LIKE %s
-					LIMIT 1",
-					$quiz_id,
-					$user_id,
-					'%' . $marker . '%'
-				)
-			);
-			if ( $id ) {
-				return (int) $id;
-			}
-		}
+		$marker = $wpdb->esc_like( '"' . $attempt['source_key'] . '";i:' . (int) $attempt['source_id'] . ';' );
 
-		return 0;
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT attempt_id FROM {$wpdb->prefix}tutor_quiz_attempts
+				WHERE quiz_id = %d AND user_id = %d AND attempt_info LIKE %s
+				LIMIT 1",
+				$attempt['quiz_id'],
+				$attempt['user_id'],
+				'%' . $marker . '%'
+			)
+		);
 	}
 
 	/**
@@ -606,101 +687,174 @@ class StudentProgress implements StudentProgressInterface {
 	}
 
 	/**
-	 * Migrate per-answer data for a quiz attempt from Sensei to Tutor LMS.
+	 * Migrate the answers of a Sensei submission into tutor_quiz_attempt_answers.
 	 *
-	 * Reads from sensei_lms_quiz_submission_answers (Sensei 4.x) and inserts
-	 * into tutor_quiz_attempt_answers. Requires that questions were migrated
-	 * with _sensei_question_id stored in question_settings.
+	 * Requires that questions were migrated with _sensei_question_id stored in
+	 * question_settings. Answers to questions that are no longer in the quiz are
+	 * reported and skipped.
 	 *
 	 * @since 2.3.0
 	 *
-	 * @param int   $attempt_id           Tutor attempt ID (tutor_quiz_attempts.attempt_id).
-	 * @param int   $sensei_submission_id Sensei submission ID.
-	 * @param int   $quiz_id              Tutor quiz post ID.
-	 * @param int   $user_id              Student user ID.
-	 * @param array $question_map         Pre-built map from build_question_map(); omit to auto-build.
+	 * @param int   $attempt_id   Tutor attempt ID.
+	 * @param array $attempt      Attempt, as get_comment_attempts() describes it.
+	 * @param array $question_map Map from build_question_map().
 	 * @return void
 	 */
-	private function migrate_submission_answers( int $attempt_id, int $sensei_submission_id, int $quiz_id, int $user_id, array $question_map = array() ): void {
+	private function migrate_submission_answers( int $attempt_id, array $attempt, array $question_map ): void {
 		global $wpdb;
 
-		if ( $attempt_id <= 0 || $sensei_submission_id <= 0 ) {
+		if ( $attempt_id <= 0 || empty( $attempt['answers'] ) ) {
 			return;
 		}
 
-		$answers_table = $wpdb->prefix . 'sensei_lms_quiz_submission_answers';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $answers_table ) ) !== $answers_table ) {
-			return;
-		}
-
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$answers = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT question_id, value, points
-				FROM {$answers_table}
-				WHERE submission_id = %d",
-				$sensei_submission_id
+		$existing = array_map(
+			'intval',
+			$wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT question_id FROM {$wpdb->prefix}tutor_quiz_attempt_answers WHERE quiz_attempt_id = %d",
+					$attempt_id
+				)
 			)
 		);
-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-		if ( empty( $answers ) ) {
-			return;
-		}
-
-		// Build question map on first use (passed in by caller to avoid per-submission rebuilds).
-		if ( empty( $question_map ) ) {
-			$question_map = $this->build_question_map( $quiz_id );
-		}
-
-		// Question types requiring manual review (is_correct deferred to 0 pending review).
-		$manual_review_types = array( 'short_answer', 'open_ended' );
-
-		foreach ( $answers as $row ) {
-			$sensei_question_id = (int) $row->question_id;
-			$tutor_question     = $question_map[ $sensei_question_id ] ?? null;
+		foreach ( $attempt['answers'] as $sensei_question_id => $answer ) {
+			$tutor_question = $question_map[ $sensei_question_id ] ?? null;
 
 			if ( ! $tutor_question ) {
+				ErrorHandler::set_error(
+					'quiz',
+					sprintf(
+						/* translators: 1: Sensei question ID, 2: quiz ID, 3: user ID */
+						__( 'Skipped the answer to question #%1$d in quiz #%2$d for user #%3$d: the question was not migrated into the quiz.', 'tutor-lms-migration-tool' ),
+						$sensei_question_id,
+						$attempt['quiz_id'],
+						$attempt['user_id']
+					)
+				);
+				continue;
+			}
+
+			$tutor_question_id = (int) $tutor_question->question_id;
+			if ( in_array( $tutor_question_id, $existing, true ) ) {
 				continue;
 			}
 
 			$question_mark = (float) $tutor_question->question_mark;
-			$given_answer  = ! empty( $row->value ) ? (string) $row->value : '';
-			$achieved_mark = null !== $row->points ? (float) $row->points : 0.0;
-
-			// Manual-review types: set is_correct = 0 (unreviewed); auto-graded types use points.
-			$is_correct = in_array( $tutor_question->question_type, $manual_review_types, true ) ? 0 : ( $achieved_mark > 0 ? 1 : 0 );
-
-			// Skip if this answer row already exists (re-run safety).
-			$already = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT id FROM {$wpdb->prefix}tutor_quiz_attempt_answers
-					WHERE quiz_attempt_id = %d AND question_id = %d
-					LIMIT 1",
-					$attempt_id,
-					(int) $tutor_question->question_id
-				)
-			);
-
-			if ( $already ) {
-				continue;
-			}
+			$points        = $answer['points'];
+			$achieved_mark = null !== $points ? $points : 0.0;
 
 			$wpdb->insert(
 				$wpdb->prefix . 'tutor_quiz_attempt_answers',
 				array(
-					'user_id'         => $user_id,
-					'quiz_id'         => $quiz_id,
-					'question_id'     => (int) $tutor_question->question_id,
+					'user_id'         => $attempt['user_id'],
+					'quiz_id'         => $attempt['quiz_id'],
+					'question_id'     => $tutor_question_id,
 					'quiz_attempt_id' => $attempt_id,
-					'given_answer'    => $given_answer,
+					'given_answer'    => $this->format_given_answer( $answer['value'], $tutor_question ),
 					'question_mark'   => $question_mark,
 					'achieved_mark'   => $achieved_mark,
 					'minus_mark'      => 0,
-					'is_correct'      => $is_correct,
+					'is_correct'      => $achieved_mark > 0 ? 1 : 0,
 				),
 				array( '%d', '%d', '%d', '%d', '%s', '%f', '%f', '%d', '%d' )
 			);
 		}
+	}
+
+	/**
+	 * Turn a Sensei answer into the given_answer format Tutor LMS stores for the question type.
+	 *
+	 * Sensei stores choice answers as the option text; Tutor stores the answer IDs.
+	 *
+	 * @param mixed  $value          Decoded Sensei answer.
+	 * @param object $tutor_question Row from build_question_map().
+	 * @return string
+	 */
+	private function format_given_answer( $value, $tutor_question ): string {
+		global $wpdb;
+
+		$type = (string) $tutor_question->question_type;
+
+		if ( in_array( $type, array( 'true_false', 'single_choice', 'multiple_choice' ), true ) ) {
+			$options = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT answer_id, answer_title, answer_order
+					FROM {$wpdb->prefix}tutor_quiz_question_answers
+					WHERE belongs_question_id = %d
+					ORDER BY answer_order ASC",
+					(int) $tutor_question->question_id
+				)
+			);
+
+			if ( 'true_false' === $type ) {
+				// QuestionMigrator writes True first, then False.
+				$chosen   = is_array( $value ) ? reset( $value ) : $value;
+				$is_true  = in_array( strtolower( trim( (string) $chosen ) ), array( 'true', '1', 'yes' ), true );
+				$position = $is_true ? 0 : 1;
+
+				return isset( $options[ $position ] ) ? (string) $options[ $position ]->answer_id : '';
+			}
+
+			$answer_ids = array();
+			foreach ( (array) $value as $chosen ) {
+				$chosen = sanitize_text_field( (string) $chosen );
+				foreach ( $options as $option ) {
+					if ( $option->answer_title === $chosen ) {
+						$answer_ids[] = (string) $option->answer_id;
+						break;
+					}
+				}
+			}
+
+			if ( 'single_choice' === $type ) {
+				return $answer_ids ? $answer_ids[0] : '';
+			}
+
+			return maybe_serialize( $answer_ids );
+		}
+
+		if ( 'fill_in_the_blank' === $type ) {
+			return maybe_serialize( array_map( 'sanitize_text_field', array_map( 'strval', (array) $value ) ) );
+		}
+
+		if ( is_array( $value ) ) {
+			$value = implode( ', ', array_map( 'strval', $value ) );
+		}
+
+		return wp_kses_post( (string) $value );
+	}
+
+	/**
+	 * Decode an answer as Sensei stores it: base64 of the (maybe serialized) value.
+	 *
+	 * @param mixed $value Stored answer.
+	 * @return mixed
+	 */
+	private function decode_answer( $value ) {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return $value;
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Sensei's answer encoding.
+		$decoded = base64_decode( $value, true );
+
+		if ( false === $decoded ) {
+			return $value;
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Objects are refused.
+		return is_serialized( $decoded ) ? unserialize( trim( $decoded ), array( 'allowed_classes' => false ) ) : $decoded;
+	}
+
+	/**
+	 * Whether a database table exists.
+	 *
+	 * @param string $table Table name.
+	 * @return bool
+	 */
+	private function table_exists( string $table ): bool {
+		global $wpdb;
+
+		return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) === $table;
 	}
 }
