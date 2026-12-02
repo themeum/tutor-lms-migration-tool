@@ -78,8 +78,13 @@ class LessonMeta implements PostMeta {
 				$video['source']          = 'embedded';
 				$video['source_embedded'] = '<video controls style="max-width:100%"><source src="' . $safe_url . '" type="video/mp4"></video>';
 			} else {
-				$video['source']          = 'embedded';
-				$video['source_embedded'] = $this->sanitize_embedded_video( $raw_video );
+				$embedded = $this->sanitize_embedded_video( $raw_video );
+				// Only markup that still plays something counts: a media element, a shortcode or a URL.
+				// Text left over after sanitizing (e.g. a stripped <script>) is not a video.
+				if ( preg_match( '/<(iframe|video|audio|embed|object|source)\b|\[[a-z_-]+[\s\]]|https?:\/\//i', $embedded ) ) {
+					$video['source']          = 'embedded';
+					$video['source_embedded'] = $embedded;
+				}
 			}
 		}
 
@@ -96,13 +101,38 @@ class LessonMeta implements PostMeta {
 			);
 		}
 
-		if ( $has_video || ! empty( $video['duration_sec'] ) ) {
-			if ( function_exists( 'tutor_utils' ) && method_exists( tutor_utils(), 'filter_video_meta' ) ) {
-				update_post_meta( $post_id, '_video', tutor_utils()->filter_video_meta( $video ) );
-			} else {
-				update_post_meta( $post_id, '_video', $video );
+		// Tutor treats any lesson with _video meta as a video lesson (icon, "Video - N mins" label),
+		// so a text lesson's duration must not create one. Tutor has no duration for text lessons;
+		// their length still counts in the course duration (CourseMeta::migrate_duration()).
+		if ( ! $this->has_video_source( $video ) ) {
+			// Drop a duration-only record an earlier migration run wrote; never a real video.
+			if ( ! $this->has_video_source( (array) get_post_meta( $post_id, '_video', true ) ) ) {
+				delete_post_meta( $post_id, '_video' );
+			}
+			return;
+		}
+
+		if ( function_exists( 'tutor_utils' ) && method_exists( tutor_utils(), 'filter_video_meta' ) ) {
+			update_post_meta( $post_id, '_video', tutor_utils()->filter_video_meta( $video ) );
+		} else {
+			update_post_meta( $post_id, '_video', $video );
+		}
+	}
+
+	/**
+	 * Whether Tutor video meta points at an actual video.
+	 *
+	 * @param array $video Tutor _video meta.
+	 * @return bool
+	 */
+	private function has_video_source( array $video ): bool {
+		foreach ( array( 'source_video_id', 'source_external_url', 'source_youtube', 'source_vimeo', 'source_embedded', 'source_shortcode', 'source_bunnynet' ) as $key ) {
+			if ( ! empty( $video[ $key ] ) && '-1' !== (string) ( $video['source'] ?? '' ) ) {
+				return true;
 			}
 		}
+
+		return false;
 	}
 
 	/**
