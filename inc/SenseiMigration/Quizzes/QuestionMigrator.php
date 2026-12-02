@@ -22,6 +22,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class QuestionMigrator {
 
 	/**
+	 * Sensei's answer feedback blocks, shown only after the student answers.
+	 *
+	 * @var string[]
+	 */
+	const FEEDBACK_BLOCKS = array( 'sensei-lms/quiz-question-feedback-correct', 'sensei-lms/quiz-question-feedback-incorrect' );
+
+	/**
 	 * Transformer for gap-fill questions.
 	 *
 	 * @var FillInBlanksTransformer
@@ -70,15 +77,16 @@ class QuestionMigrator {
 
 			$tutor_type = $this->map_question_type( $sensei_type, count( $right_answers ) );
 
-			$explanation = (string) get_post_meta( $question_id, '_question_explanation', true );
+			$description = $this->get_question_description( $question );
+			$explanation = $this->get_answer_explanation( $question );
 
 			$point = $grade > 0 ? (int) round( $grade ) : 1;
 
 			$question_data = array(
 				'quiz_id'              => $tutor_quiz_id,
 				'question_title'       => sanitize_text_field( $question->post_title ),
-				'question_description' => wp_kses_post( $question->post_content ),
-				'answer_explanation'   => wp_kses_post( $explanation ),
+				'question_description' => $description,
+				'answer_explanation'   => $explanation,
 				'question_type'        => $tutor_type,
 				'question_mark'        => $point,
 				'question_settings'    => maybe_serialize(
@@ -208,6 +216,112 @@ class QuestionMigrator {
 		}
 
 		return '';
+	}
+
+	/**
+	 * The question text shown to students, as Sensei shows it.
+	 *
+	 * Block-editor questions keep their description in a sensei-lms/question-description block,
+	 * next to the answer feedback blocks; only the description may reach the student before they
+	 * answer (Sensei_Question::get_the_question_description()). Classic questions use post_content.
+	 *
+	 * @param \WP_Post $question Sensei question.
+	 * @return string
+	 */
+	private function get_question_description( \WP_Post $question ): string {
+		$content = (string) $question->post_content;
+		if ( ! has_blocks( $content ) ) {
+			return wp_kses_post( $content );
+		}
+
+		$description = '';
+		$other       = array();
+		foreach ( parse_blocks( $content ) as $block ) {
+			if ( 'sensei-lms/question-description' === $block['blockName'] ) {
+				$description = $this->render_block_content( $block );
+			} elseif ( ! in_array( $block['blockName'], self::FEEDBACK_BLOCKS, true ) ) {
+				$other[] = $block;
+			}
+		}
+
+		// No description block: the rest of the content, never the feedback.
+		if ( '' === $description ) {
+			$description = implode( '', array_map( array( $this, 'render_block_content' ), $other ) );
+		}
+
+		return wp_kses_post( trim( $description ) );
+	}
+
+	/**
+	 * Sensei's answer feedback as Tutor's single answer explanation.
+	 *
+	 * Sensei (4.6+) shows a "correct" or an "incorrect" feedback block depending on the student's
+	 * answer and falls back to the classic _answer_feedback meta when the question has neither
+	 * (Sensei_Quiz::get_user_question_feedback()). Tutor shows one explanation whatever the answer,
+	 * so each block is labelled with the case it is for. Feedback the question hides is left out.
+	 *
+	 * @param \WP_Post $question Sensei question.
+	 * @return string
+	 */
+	private function get_answer_explanation( \WP_Post $question ): string {
+		if ( get_post_meta( $question->ID, '_hide_answer_feedback', true ) ) {
+			return '';
+		}
+
+		$feedback = array();
+		if ( has_blocks( (string) $question->post_content ) ) {
+			foreach ( parse_blocks( (string) $question->post_content ) as $block ) {
+				if ( in_array( $block['blockName'], self::FEEDBACK_BLOCKS, true ) && ! isset( $feedback[ $block['blockName'] ] ) ) {
+					$text = trim( $this->render_block_content( $block ) );
+					if ( '' !== trim( wp_strip_all_tags( $text ) ) ) {
+						$feedback[ $block['blockName'] ] = $text;
+					}
+				}
+			}
+		}
+
+		if ( empty( $feedback ) ) {
+			return wp_kses_post( trim( (string) get_post_meta( $question->ID, '_answer_feedback', true ) ) );
+		}
+
+		$correct   = $feedback['sensei-lms/quiz-question-feedback-correct'] ?? '';
+		$incorrect = $feedback['sensei-lms/quiz-question-feedback-incorrect'] ?? '';
+
+		// The same text for both cases needs no label.
+		if ( $correct === $incorrect ) {
+			return wp_kses_post( $correct );
+		}
+
+		$parts = array();
+		if ( '' !== $correct ) {
+			$parts[] = '<p><strong>' . esc_html__( 'If your answer is correct:', 'tutor-lms-migration-tool' ) . '</strong></p>' . $correct;
+		}
+		if ( '' !== $incorrect ) {
+			$parts[] = '<p><strong>' . esc_html__( 'If your answer is incorrect:', 'tutor-lms-migration-tool' ) . '</strong></p>' . $incorrect;
+		}
+
+		return wp_kses_post( implode( "\n", $parts ) );
+	}
+
+	/**
+	 * HTML of a block and its inner blocks, without running block render callbacks of
+	 * plugins that may not be loaded during migration.
+	 *
+	 * @param array $block Parsed block.
+	 * @return string
+	 */
+	private function render_block_content( array $block ): string {
+		if ( empty( $block['innerBlocks'] ) ) {
+			return (string) ( $block['innerHTML'] ?? '' );
+		}
+
+		$html  = '';
+		$inner = 0;
+		foreach ( (array) ( $block['innerContent'] ?? array() ) as $chunk ) {
+			$html .= is_string( $chunk ) ? $chunk : $this->render_block_content( $block['innerBlocks'][ $inner++ ] ?? array() );
+		}
+
+		return $html;
 	}
 
 	/**
@@ -517,7 +631,8 @@ class QuestionMigrator {
 
 			case 'fill_in_the_blank':
 				$right_val   = (string) get_post_meta( $question_id, '_question_right_answer', true );
-				$text_source = $question->post_content ? $question->post_content : $question->post_title;
+				$text_source = trim( wp_strip_all_tags( $this->get_question_description( $question ) ) );
+				$text_source = '' !== $text_source ? $text_source : $question->post_title;
 				$transformed = $this->blanks_transformer->transform( $right_val, $text_source );
 
 				$wpdb->insert(
