@@ -57,6 +57,11 @@ class QuizMigrator {
 			return 0;
 		}
 
+		// A quiz with nothing to migrate would show up in Tutor as an empty quiz.
+		if ( empty( $this->question_migrator->get_migratable_questions( $sensei_quiz_id ) ) ) {
+			return 0;
+		}
+
 		$passmark = get_post_meta( $sensei_quiz_id, '_quiz_passmark', true );
 		if ( '' === $passmark || false === $passmark ) {
 			$passmark = get_post_meta( $sensei_quiz_id, '_pass_percentage', true );
@@ -74,9 +79,13 @@ class QuizMigrator {
 				'time_type'  => 'minutes',
 				'time_value' => is_numeric( $time_limit ) ? (int) $time_limit : 0,
 			),
-			'feedback_mode'                 => $reveal_answers ? 'reveal' : 'default',
-			'retry_mode'                    => $allow_retakes ? 'unlimited' : 'default',
+			// Tutor 4 reads these flags (Quiz::normalize_quiz_settings()); Sensei's "Allow retakes"
+			// has no limit, which Tutor stores as limited attempts with 0 = no limit.
+			'enable_answer_reveal'          => $reveal_answers ? '1' : '0',
+			'limit_attempts_allowed'        => $allow_retakes ? '1' : '0',
 			'attempts_allowed'              => $allow_retakes ? 0 : 1,
+			// Older Tutor versions read one mode; Tutor 4 drops it in favour of the flags above.
+			'feedback_mode'                 => $allow_retakes ? 'retry' : ( $reveal_answers ? 'reveal' : 'default' ),
 			'passing_grade'                 => is_numeric( $passmark ) && (int) $passmark > 0 ? (int) $passmark : 80,
 			'max_questions_for_answer'      => 0,
 			'questions_order'               => ! empty( $random_order ) && '0' !== (string) $random_order ? 'rand' : 'sorting',
@@ -85,6 +94,10 @@ class QuizMigrator {
 			'short_answer_characters_limit' => 0,
 			'open_ended_characters_limit'   => 0,
 		);
+
+		if ( class_exists( '\\TUTOR\\Quiz' ) && method_exists( '\\TUTOR\\Quiz', 'get_default_quiz_settings' ) ) {
+			$quiz_settings = wp_parse_args( $quiz_settings, \TUTOR\Quiz::get_default_quiz_settings() );
+		}
 
 		$quiz_post_type = tutor()->quiz_post_type; // 'tutor_quiz'
 

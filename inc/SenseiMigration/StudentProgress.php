@@ -191,35 +191,50 @@ class StudentProgress implements StudentProgressInterface {
 		$user_clause    = $user_id > 0 ? $wpdb->prepare( ' AND user_id = %d', $user_id ) : '';
 		$format_ids     = implode( ',', array_map( 'intval', $lessons ) );
 
+		// Keyed "lesson:user". Both stores are read: a site can hold some progress only in comments
+		// (tables off, or synced partly) and some in the table; mark_lesson_complete() skips repeats.
 		$completions = array();
 
-		$progress_table = $wpdb->prefix . 'sensei_lms_progress';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $progress_table ) ) === $progress_table ) {
-			// HPPS: custom progress table.
+		if ( $this->table_exists( $wpdb->prefix . 'sensei_lms_progress' ) ) {
+			// Tables store a finished lesson as 'complete', quiz lessons included, in UTC.
 			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-			$completions = $wpdb->get_results(
+			$rows = $wpdb->get_results(
 				"SELECT post_id AS lesson_id, user_id, COALESCE(completed_at, updated_at, created_at) AS completed_at
-				FROM {$progress_table}
+				FROM {$wpdb->prefix}sensei_lms_progress
 				WHERE type = 'lesson'
 				AND post_id IN ({$format_ids})
 				AND status = 'complete'
 				AND user_id > 0" . $user_clause
 			);
 			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+			foreach ( $rows as $row ) {
+				$row->completed_at = $row->completed_at ? get_date_from_gmt( $row->completed_at ) : '';
+
+				$completions[ $row->lesson_id . ':' . $row->user_id ] = $row;
+			}
 		}
 
-		// Fallback: Sensei default comment-based lesson completion storage.
-		if ( empty( $completions ) ) {
-			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-			$completions = $wpdb->get_results(
-				"SELECT comment_post_ID AS lesson_id, user_id, comment_date AS completed_at
-				FROM {$wpdb->comments}
-				WHERE comment_type = 'sensei_lesson_status'
-				AND comment_approved = 'complete'
-				AND comment_post_ID IN ({$format_ids})
-				AND user_id > 0" . $user_clause
-			);
-			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+		// Comments store the lesson's quiz result instead: 'passed' and 'graded' are complete,
+		// and so is 'failed' when the quiz does not require a pass (Comments_Based_Lesson_Progress).
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+		$rows = $wpdb->get_results(
+			"SELECT comment_post_ID AS lesson_id, user_id, comment_date AS completed_at, comment_approved AS status
+			FROM {$wpdb->comments}
+			WHERE comment_type = 'sensei_lesson_status'
+			AND comment_approved IN ('complete', 'passed', 'graded', 'failed')
+			AND comment_post_ID IN ({$format_ids})
+			AND user_id > 0" . $user_clause
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+		foreach ( $rows as $row ) {
+			$key = $row->lesson_id . ':' . $row->user_id;
+			if ( isset( $completions[ $key ] ) ) {
+				continue;
+			}
+			if ( 'failed' === $row->status && $this->lesson_quiz_requires_pass( (int) $row->lesson_id ) ) {
+				continue;
+			}
+			$completions[ $key ] = $row;
 		}
 
 		if ( ! empty( $completions ) ) {
@@ -235,6 +250,28 @@ class StudentProgress implements StudentProgressInterface {
 		}
 
 		return $migrated_count;
+	}
+
+	/**
+	 * Whether the lesson's quiz must be passed for the lesson to count as complete.
+	 *
+	 * @param int $lesson_id Lesson ID.
+	 * @return bool
+	 */
+	private function lesson_quiz_requires_pass( int $lesson_id ): bool {
+		global $wpdb;
+
+		$quiz_id = (int) get_post_meta( $lesson_id, '_lesson_quiz', true );
+		if ( $quiz_id <= 0 ) {
+			$quiz_id = (int) $wpdb->get_var(
+				$wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_quiz_lesson' AND meta_value = %d LIMIT 1", $lesson_id )
+			);
+		}
+		if ( $quiz_id <= 0 ) {
+			return false;
+		}
+
+		return ! empty( get_post_meta( $quiz_id, '_pass_required', true ) );
 	}
 
 	/**
@@ -1041,10 +1078,9 @@ class StudentProgress implements StudentProgressInterface {
 			return '';
 		}
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Sensei's feedback encoding.
-		$decoded = base64_decode( $value, true );
+		$decoded = $this->decode_sensei_base64( $value );
 
-		return wp_kses_post( false === $decoded ? $value : $decoded );
+		return wp_check_invalid_utf8( wp_kses_post( null === $decoded ? $value : $decoded ), true );
 	}
 
 	/**
@@ -1058,15 +1094,46 @@ class StudentProgress implements StudentProgressInterface {
 			return $value;
 		}
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Sensei's answer encoding.
-		$decoded = base64_decode( $value, true );
+		$decoded = $this->decode_sensei_base64( $value );
 
-		if ( false === $decoded ) {
+		if ( null === $decoded ) {
 			return $value;
 		}
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Objects are refused.
 		return is_serialized( $decoded ) ? unserialize( trim( $decoded ), array( 'allowed_classes' => false ) ) : $decoded;
+	}
+
+	/**
+	 * Decode a value only when it really is Sensei's base64 encoding.
+	 *
+	 * Sensei stores answers and feedback as base64_encode() output, but older versions, imports
+	 * and direct writes can leave plain text. PHP's strict base64_decode() still skips spaces, so
+	 * text such as "Good job" decodes to binary junk; that junk then fails the database write.
+	 * A value counts as base64 only when it is canonical (round-trips exactly, no whitespace)
+	 * and decodes to valid UTF-8 text.
+	 *
+	 * @param string $value Stored value.
+	 * @return string|null Decoded text, or null when the value is not Sensei's base64.
+	 */
+	private function decode_sensei_base64( string $value ): ?string {
+		if ( 0 !== strlen( $value ) % 4 || ! preg_match( '#^[A-Za-z0-9+/]+={0,2}$#', $value ) ) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Sensei's encoding.
+		$decoded = base64_decode( $value, true );
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Round-trip check.
+		if ( false === $decoded || base64_encode( $decoded ) !== $value ) {
+			return null;
+		}
+
+		if ( wp_check_invalid_utf8( $decoded ) !== $decoded || preg_match( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $decoded ) ) {
+			return null;
+		}
+
+		return $decoded;
 	}
 
 	/**

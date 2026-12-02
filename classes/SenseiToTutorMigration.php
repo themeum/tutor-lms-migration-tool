@@ -8,6 +8,7 @@
  * @since 2.3.0
  */
 
+use Themeum\TutorLMSMigrationTool\ErrorHandler;
 use Themeum\TutorLMSMigrationTool\Factories\OrderFactory;
 use Themeum\TutorLMSMigrationTool\Factories\ProductFactory;
 use Themeum\TutorLMSMigrationTool\Factories\ReviewFactory;
@@ -16,6 +17,7 @@ use Themeum\TutorLMSMigrationTool\MigrationTypes;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\CourseTaxonomies;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\Enrollments;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\Quizzes\QuizMigrator;
+use Themeum\TutorLMSMigrationTool\SenseiMigration\Quizzes\QuestionMigrator;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -315,8 +317,11 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 
 						// Migrate lesson quiz if present and has questions.
 						$quiz_id = $this->get_lesson_quiz_id( $lesson_id );
-						if ( $quiz_id > 0 && $this->quiz_has_questions( $quiz_id ) ) {
+						if ( $quiz_id > 0 ) {
+							// Handled either way: an empty quiz must not come back as a standalone quiz.
 							$migrated_quiz_ids[] = $quiz_id;
+						}
+						if ( $quiz_id > 0 && $this->quiz_has_questions( $quiz_id ) ) {
 							++$lesson_order;
 							$quiz_migrator->migrate( $quiz_id, $topic_id, $course_id, $lesson_id, $lesson_order );
 						}
@@ -368,8 +373,11 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 
 						// Migrate orphan lesson quiz if present and has questions.
 						$quiz_id = $this->get_lesson_quiz_id( $orphan_id );
-						if ( $quiz_id > 0 && $this->quiz_has_questions( $quiz_id ) ) {
+						if ( $quiz_id > 0 ) {
+							// Handled either way: an empty quiz must not come back as a standalone quiz.
 							$migrated_quiz_ids[] = $quiz_id;
+						}
+						if ( $quiz_id > 0 && $this->quiz_has_questions( $quiz_id ) ) {
 							++$orphan_order;
 							$quiz_migrator->migrate( $quiz_id, $default_topic_id, $course_id, $orphan_id, $orphan_order );
 						}
@@ -400,6 +408,7 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 					foreach ( $standalone_quizzes as $standalone_quiz ) {
 						$s_id = (int) $standalone_quiz->ID;
 						++$quiz_order;
+						$migrated_quiz_ids[] = $s_id;
 						$quiz_migrator->migrate( $s_id, (int) $target_topic_id, $course_id, 0, $quiz_order );
 					}
 				}
@@ -637,28 +646,43 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 		}
 
 		/**
-		 * Check whether a Sensei quiz has at least one question.
+		 * Check whether a Sensei quiz has at least one question that can be migrated
+		 * (category questions expanded; file upload and incomplete questions left out).
 		 *
 		 * @param int $quiz_id Sensei quiz post ID.
 		 * @return bool
 		 */
 		private function quiz_has_questions( int $quiz_id ): bool {
-			$questions = get_posts(
-				array(
-					'post_type'      => array( 'question', 'multiple_question' ),
-					'post_status'    => 'any',
-					'posts_per_page' => 1,
-					'fields'         => 'ids',
-					'meta_query'     => array(
-						array(
-							'key'   => '_quiz_id',
-							'value' => $quiz_id,
-						),
-					),
+			$has_questions = ! empty( ( new QuestionMigrator() )->get_migratable_questions( $quiz_id ) );
+			if ( ! $has_questions ) {
+				$this->log_skipped_empty_quiz( $quiz_id );
+			}
+
+			return $has_questions;
+		}
+
+		/**
+		 * Record that a Sensei quiz was left out because no question of it can be migrated.
+		 *
+		 * @param int $quiz_id Sensei quiz post ID.
+		 * @return void
+		 */
+		private function log_skipped_empty_quiz( int $quiz_id ): void {
+			static $logged = array();
+			if ( isset( $logged[ $quiz_id ] ) ) {
+				return;
+			}
+			$logged[ $quiz_id ] = true;
+
+			ErrorHandler::set_error(
+				'quiz',
+				sprintf(
+					/* translators: 1: Sensei quiz ID, 2: quiz title */
+					__( 'Skipped quiz #%1$d "%2$s": it has no questions that can be migrated.', 'tutor-lms-migration-tool' ),
+					$quiz_id,
+					get_the_title( $quiz_id )
 				)
 			);
-
-			return ! empty( $questions );
 		}
 
 		/**
@@ -787,9 +811,14 @@ if ( ! class_exists( 'SenseiToTutorMigration' ) ) {
 
 			$standalone = array();
 			foreach ( $quizzes as $quiz ) {
-				if ( ! in_array( (int) $quiz->ID, $already_migrated_ids, true ) ) {
-					$standalone[] = $quiz;
+				if ( in_array( (int) $quiz->ID, $already_migrated_ids, true ) ) {
+					continue;
 				}
+				if ( ! $this->quiz_has_questions( (int) $quiz->ID ) ) {
+					$this->log_skipped_empty_quiz( (int) $quiz->ID );
+					continue;
+				}
+				$standalone[] = $quiz;
 			}
 
 			return $standalone;

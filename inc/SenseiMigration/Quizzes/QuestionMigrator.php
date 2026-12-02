@@ -49,7 +49,7 @@ class QuestionMigrator {
 			return 0;
 		}
 
-		$questions = $this->expand_category_questions( $sensei_quiz_id, $this->get_sensei_questions( $sensei_quiz_id ) );
+		$questions = $this->get_migratable_questions( $sensei_quiz_id, true );
 		if ( empty( $questions ) ) {
 			return 0;
 		}
@@ -69,21 +69,6 @@ class QuestionMigrator {
 			$wrong_answers = (array) get_post_meta( $question_id, '_question_wrong_answers', true );
 
 			$tutor_type = $this->map_question_type( $sensei_type, count( $right_answers ) );
-
-			// Skip question types that have no equivalent in Tutor LMS.
-			if ( '' === $tutor_type ) {
-				ErrorHandler::set_error(
-					'quiz',
-					sprintf(
-						/* translators: 1: Sensei question ID, 2: Sensei quiz ID, 3: question type */
-						__( 'Skipped question #%1$d in quiz #%2$d: type "%3$s" has no Tutor LMS equivalent.', 'tutor-lms-migration-tool' ),
-						$question_id,
-						$sensei_quiz_id,
-						$sensei_type
-					)
-				);
-				continue;
-			}
 
 			$explanation = (string) get_post_meta( $question_id, '_question_explanation', true );
 
@@ -126,6 +111,103 @@ class QuestionMigrator {
 		}
 
 		return $migrated_count;
+	}
+
+	/**
+	 * Questions of a Sensei quiz that can be migrated, in quiz order.
+	 *
+	 * Category placeholders are expanded; questions with no Tutor LMS type (file upload) and
+	 * incomplete questions are left out, as Sensei leaves incomplete ones out of the quiz page.
+	 * A quiz for which this is empty is not migrated.
+	 *
+	 * @param int  $quiz_id   Sensei quiz post ID.
+	 * @param bool $log_skips Record each skipped question in the migration errors.
+	 * @return \WP_Post[]
+	 */
+	public function get_migratable_questions( int $quiz_id, bool $log_skips = false ): array {
+		if ( $quiz_id <= 0 ) {
+			return array();
+		}
+
+		$migratable = array();
+		foreach ( $this->expand_category_questions( $quiz_id, $this->get_sensei_questions( $quiz_id ), $log_skips ) as $question ) {
+			$reason = $this->get_skip_reason( $question );
+			if ( '' === $reason ) {
+				$migratable[] = $question;
+				continue;
+			}
+
+			if ( $log_skips ) {
+				ErrorHandler::set_error(
+					'quiz',
+					sprintf(
+						/* translators: 1: Sensei question ID, 2: Sensei quiz ID, 3: reason */
+						__( 'Skipped question #%1$d in quiz #%2$d: %3$s', 'tutor-lms-migration-tool' ),
+						(int) $question->ID,
+						$quiz_id,
+						$reason
+					)
+				);
+			}
+		}
+
+		return $migratable;
+	}
+
+	/**
+	 * Why a question cannot be migrated, or '' when it can.
+	 *
+	 * Follows Sensei's own completeness rules (Sensei_Quiz::filter_out_incomplete_questions()),
+	 * except that a multiple choice right answer stored as a single string still counts.
+	 *
+	 * @param \WP_Post $question Sensei question.
+	 * @return string
+	 */
+	private function get_skip_reason( \WP_Post $question ): string {
+		$question_id = (int) $question->ID;
+		$sensei_type = $this->get_sensei_question_type( $question_id );
+		$right       = get_post_meta( $question_id, '_question_right_answer', true );
+		$is_blank    = function ( $value ) {
+			return ! is_scalar( $value ) || '' === trim( (string) $value );
+		};
+
+		if ( '' === $this->map_question_type( $sensei_type ) ) {
+			/* translators: %s: question type */
+			return sprintf( __( 'type "%s" has no Tutor LMS equivalent.', 'tutor-lms-migration-tool' ), $sensei_type );
+		}
+
+		if ( '' === trim( wp_strip_all_tags( $question->post_title ) ) && '' === trim( wp_strip_all_tags( $question->post_content ) ) ) {
+			return __( 'it has no question text.', 'tutor-lms-migration-tool' );
+		}
+
+		switch ( $sensei_type ) {
+			case 'multiple-choice':
+				$right_answers = array_filter(
+					(array) $right,
+					function ( $value ) use ( $is_blank ) {
+						return ! $is_blank( $value );
+					}
+				);
+				if ( empty( $right_answers ) ) {
+					return __( 'the multiple choice question has no right answer.', 'tutor-lms-migration-tool' );
+				}
+				break;
+
+			case 'gap-fill':
+				$parts = explode( '||', is_scalar( $right ) ? (string) $right : '' );
+				if ( $is_blank( $parts[1] ?? '' ) || ( $is_blank( $parts[0] ) && $is_blank( $parts[2] ?? '' ) ) ) {
+					return __( 'the gap fill question has no gap or no text around it.', 'tutor-lms-migration-tool' );
+				}
+				break;
+
+			case 'boolean':
+				if ( ! in_array( strtolower( trim( is_scalar( $right ) ? (string) $right : '' ) ), array( 'true', 'false', '1', '0', 'yes', 'no' ), true ) ) {
+					return __( 'the true/false question has no right answer.', 'tutor-lms-migration-tool' );
+				}
+				break;
+		}
+
+		return '';
 	}
 
 	/**
@@ -179,9 +261,10 @@ class QuestionMigrator {
 	 *
 	 * @param int        $quiz_id   Sensei quiz post ID.
 	 * @param \WP_Post[] $questions Ordered quiz questions and category placeholders.
+	 * @param bool       $log_skips Record a placeholder whose category is gone.
 	 * @return \WP_Post[] Ordered questions, with no placeholders.
 	 */
-	private function expand_category_questions( int $quiz_id, array $questions ): array {
+	private function expand_category_questions( int $quiz_id, array $questions, bool $log_skips = true ): array {
 		$seen = array();
 		foreach ( $questions as $question ) {
 			if ( 'question' === $question->post_type ) {
@@ -207,6 +290,9 @@ class QuestionMigrator {
 			$category    = $category_id ? get_term( $category_id, 'question-category' ) : null;
 
 			if ( ! $category instanceof \WP_Term ) {
+				if ( ! $log_skips ) {
+					continue;
+				}
 				ErrorHandler::set_error(
 					'quiz',
 					sprintf(
