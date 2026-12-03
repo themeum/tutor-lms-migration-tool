@@ -213,7 +213,7 @@ You can find the complete documentation and step-by-step migration guides in our
 
 == Changelog ==
 
-= 2.7.0 - 02 December, 2026 =
+= 2.7.0 - 03 December, 2026 =
 New: Added Sensei LMS to Tutor LMS migration support (Sensei 4.x and above).
 New: Migrate Sensei LMS courses, modules, and taxonomies (categories, tags) to Tutor LMS courses, topics, and categories.
 New: Migrate Sensei LMS course lessons with metadata, including duration, preview status, and video embeds.
