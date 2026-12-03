@@ -12,6 +12,7 @@ namespace Themeum\TutorLMSMigrationTool\SenseiMigration\Orders;
 
 use Themeum\TutorLMSMigrationTool\ContentTypes;
 use Themeum\TutorLMSMigrationTool\ErrorHandler;
+use Themeum\TutorLMSMigrationTool\SalesData\WooToNative\Helper as SalesHelper;
 use TUTOR\Earnings;
 use Tutor\Models\OrderMetaModel;
 use Tutor\Models\OrderModel;
@@ -140,12 +141,24 @@ class OrderMigrator {
 				$product_rows = $wpdb->get_results(
 					$wpdb->prepare(
 						"SELECT oim_pid.meta_value AS product_id,
+							oim_var.meta_value AS variation_id,
+							oim_qty.meta_value AS quantity,
 							oim_sub.meta_value AS line_subtotal,
+							oim_subtax.meta_value AS line_subtotal_tax,
 							oim_tot.meta_value AS line_total
 						FROM {$wpdb->prefix}woocommerce_order_items oi
 						INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim_pid
 							ON oi.order_item_id = oim_pid.order_item_id
 							AND oim_pid.meta_key = '_product_id'
+						LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim_var
+							ON oi.order_item_id = oim_var.order_item_id
+							AND oim_var.meta_key = '_variation_id'
+						LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim_qty
+							ON oi.order_item_id = oim_qty.order_item_id
+							AND oim_qty.meta_key = '_qty'
+						LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim_subtax
+							ON oi.order_item_id = oim_subtax.order_item_id
+							AND oim_subtax.meta_key = '_line_subtotal_tax'
 						LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim_sub
 							ON oi.order_item_id = oim_sub.order_item_id
 							AND oim_sub.meta_key = '_line_subtotal'
@@ -164,19 +177,30 @@ class OrderMigrator {
 				}
 
 				// Build Tutor line items array.
-				$items = array();
+				// _line_subtotal is the price before coupons, which is already the sale price
+				// when the product was on sale: the regular price comes from the product.
+				$items              = array();
+				$prices_include_tax = $this->order_prices_include_tax( $order_id );
 				foreach ( $product_rows as $row ) {
 					$pid       = (int) $row->product_id;
 					$course_id = $course_product_map[ $pid ] ?? 0;
 					if ( $course_id <= 0 ) {
 						continue;
 					}
-					$regular    = (float) $row->line_subtotal;
-					$line_total = (float) $row->line_total;
-					$items[]    = array(
-						'course_id'     => $course_id,
-						'regular_price' => $regular > 0 ? $regular : $line_total,
-						'sale_price'    => ( $line_total > 0 && $regular > 0 && $line_total < $regular ) ? $line_total : null,
+					$prices  = SalesHelper::get_order_item_prices(
+						$this->get_regular_unit_price( $pid, (int) $row->variation_id ),
+						(int) $row->quantity,
+						(float) $row->line_subtotal,
+						(float) $row->line_subtotal_tax,
+						(float) $row->line_total,
+						$prices_include_tax
+					);
+					$items[] = array(
+						'course_id'      => $course_id,
+						'regular_price'  => $prices['regular_price'],
+						'sale_price'     => $prices['sale_price'],
+						'discount_price' => $prices['discount_price'],
+						'sale_discount'  => $prices['sale_discount'],
 					);
 				}
 
@@ -313,7 +337,7 @@ class OrderMigrator {
 	 * @param int    $buyer_id    Customer user ID.
 	 * @param string $wc_status   WC post_status (e.g. wc-completed).
 	 * @param string $order_date  MySQL datetime from WC post_date.
-	 * @param array  $items       Line items: [{course_id, regular_price, sale_price}].
+	 * @param array  $items       Line items: [{course_id, regular_price, sale_price, discount_price, sale_discount}].
 	 * @return int Tutor order ID.
 	 * @throws \RuntimeException When OrderModel::create_order() returns 0.
 	 */
@@ -328,9 +352,12 @@ class OrderMigrator {
 			? (float) $wc_obj->get_total()
 			: (float) get_post_meta( $wc_order_id, '_order_total', true );
 
-		$subtotal = (float) array_sum( array_column( $items, 'regular_price' ) );
+		// Tutor's subtotal is the regular price; the sale part is shown as the order's discount.
+		$subtotal      = (float) array_sum( array_column( $items, 'regular_price' ) );
+		$sale_discount = (float) array_sum( array_column( $items, 'sale_discount' ) );
 		if ( $subtotal <= 0 ) {
-			$subtotal = $order_total;
+			$subtotal      = $order_total;
+			$sale_discount = 0.0;
 		}
 
 		// ----- Refunds, fees, tax -----
@@ -392,9 +419,10 @@ class OrderMigrator {
 		$order_items = array();
 		foreach ( $items as $item ) {
 			$order_items[] = array(
-				'item_id'       => (int) $item['course_id'],
-				'regular_price' => (float) $item['regular_price'],
-				'sale_price'    => $item['sale_price'],
+				'item_id'        => (int) $item['course_id'],
+				'regular_price'  => (float) $item['regular_price'],
+				'sale_price'     => $item['sale_price'],
+				'discount_price' => $item['discount_price'] ?? null,
 			);
 		}
 
@@ -413,7 +441,9 @@ class OrderMigrator {
 			'net_payment'      => $net_payment,
 			'coupon_code'      => $coupon_code,
 			'coupon_amount'    => $discount > 0 ? $discount : 0,
-			'discount_amount'  => 0,
+			'discount_type'    => $sale_discount > 0 ? 'flat' : null,
+			'discount_amount'  => $sale_discount,
+			'discount_reason'  => $sale_discount > 0 ? __( 'Sale discount', 'tutor-lms-migration-tool' ) : '',
 			'fees'             => $fees,
 			'earnings'         => $earnings,
 			'refund_amount'    => $refund_amount,
@@ -462,6 +492,48 @@ class OrderMigrator {
 		);
 
 		return $tutor_order_id;
+	}
+
+	/**
+	 * Whether a WC order's prices were entered with tax.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @param int $wc_order_id WC order ID.
+	 *
+	 * @return bool
+	 */
+	private function order_prices_include_tax( int $wc_order_id ): bool {
+		$wc_order = function_exists( 'wc_get_order' ) ? wc_get_order( $wc_order_id ) : null;
+		if ( $wc_order instanceof \WC_Order ) {
+			return (bool) $wc_order->get_prices_include_tax();
+		}
+
+		return 'yes' === get_post_meta( $wc_order_id, '_prices_include_tax', true );
+	}
+
+	/**
+	 * Regular price of the product (or variation) a WC order line was bought as.
+	 *
+	 * WooCommerce doesn't store it on the order, so this is the product's current price.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @param int $product_id   Product ID.
+	 * @param int $variation_id Variation ID, 0 if none.
+	 *
+	 * @return float 0 when unknown.
+	 */
+	private function get_regular_unit_price( int $product_id, int $variation_id ): float {
+		$id = $variation_id > 0 ? $variation_id : $product_id;
+		if ( function_exists( 'wc_get_product' ) ) {
+			$product = wc_get_product( $id );
+			if ( $product ) {
+				return (float) $product->get_regular_price();
+			}
+		}
+
+		return (float) get_post_meta( $id, '_regular_price', true );
 	}
 
 	/**
