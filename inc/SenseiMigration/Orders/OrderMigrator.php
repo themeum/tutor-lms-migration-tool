@@ -93,17 +93,29 @@ class OrderMigrator {
 		// All WC statuses that represent a meaningful order we should migrate.
 		$wc_statuses = "'wc-completed','wc-processing','wc-refunded','wc-cancelled','wc-failed','wc-pending'";
 
+		// Orders live in wc_orders with HPOS and in wp_posts otherwise. Refunds also carry
+		// product lines, so only shop_order rows are read.
+		if ( $this->uses_hpos() ) {
+			$order_join   = "INNER JOIN {$wpdb->prefix}wc_orders o ON oi.order_id = o.id AND o.type = 'shop_order'";
+			$order_where  = "o.status IN ({$wc_statuses})";
+			$order_fields = 'o.date_created_gmt AS order_date_gmt, o.status AS order_status';
+		} else {
+			$order_join   = "INNER JOIN {$wpdb->posts} p ON oi.order_id = p.ID AND p.post_type = 'shop_order'";
+			$order_where  = "p.post_status IN ({$wc_statuses})";
+			$order_fields = 'p.post_date AS order_date, p.post_status AS order_status';
+		}
+
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
 		$orders = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT DISTINCT oi.order_id, p.post_date, p.post_status
+				"SELECT DISTINCT oi.order_id, {$order_fields}
 				FROM {$wpdb->prefix}woocommerce_order_items oi
 				INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim
 					ON oi.order_item_id = oim.order_item_id
 					AND oim.meta_key IN ('_product_id', '_variation_id')
-				INNER JOIN {$wpdb->posts} p ON oi.order_id = p.ID
+				{$order_join}
 				WHERE oim.meta_value IN ({$format_pids})
-				AND p.post_status IN ({$wc_statuses})
+				AND {$order_where}
 				ORDER BY oi.order_id ASC
 				LIMIT %d, %d",
 				$offset,
@@ -121,20 +133,30 @@ class OrderMigrator {
 					continue;
 				}
 
+				$wc_order = function_exists( 'wc_get_order' ) ? wc_get_order( $order_id ) : null;
+				$wc_order = $wc_order instanceof \WC_Order ? $wc_order : null;
+
 				// Idempotency: skip WC orders that already have a Tutor native order.
-				$existing = get_post_meta( $order_id, self::META_MIGRATED_ORDER_ID, true );
+				$existing = $this->get_order_meta( $order_id, $wc_order, self::META_MIGRATED_ORDER_ID );
 				if ( '' !== $existing && false !== $existing ) {
 					++$migrated;
 					continue;
 				}
 
-				$customer_id = (int) get_post_meta( $order_id, '_customer_user', true );
+				$customer_id = $wc_order ? (int) $wc_order->get_customer_id() : (int) get_post_meta( $order_id, '_customer_user', true );
 				if ( $customer_id <= 0 ) {
 					continue;
 				}
 
-				$order_date = ! empty( $order->post_date ) ? $order->post_date : current_time( 'mysql' );
-				$wc_status  = (string) $order->post_status;
+				// Site-local order date, as wp_posts.post_date stores it.
+				if ( ! empty( $order->order_date ) ) {
+					$order_date = $order->order_date;
+				} elseif ( ! empty( $order->order_date_gmt ) && '0000-00-00 00:00:00' !== $order->order_date_gmt ) {
+					$order_date = get_date_from_gmt( $order->order_date_gmt );
+				} else {
+					$order_date = current_time( 'mysql' );
+				}
+				$wc_status = (string) $order->order_status;
 
 				// Get per-item prices for course-linked products in this order.
 				// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
@@ -300,7 +322,7 @@ class OrderMigrator {
 				}
 
 				// Mark WC order as processed (idempotency guard).
-				update_post_meta( $order_id, self::META_MIGRATED_ORDER_ID, $tutor_order_id > 0 ? $tutor_order_id : -1 );
+				$this->set_order_meta( $order_id, $wc_order, self::META_MIGRATED_ORDER_ID, $tutor_order_id > 0 ? $tutor_order_id : -1 );
 
 				++$migrated;
 			}
@@ -314,9 +336,9 @@ class OrderMigrator {
 			INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta oim
 				ON oi.order_item_id = oim.order_item_id
 				AND oim.meta_key IN ('_product_id', '_variation_id')
-			INNER JOIN {$wpdb->posts} p ON oi.order_id = p.ID
+			{$order_join}
 			WHERE oim.meta_value IN ({$format_pids})
-			AND p.post_status IN ({$wc_statuses})"
+			AND {$order_where}"
 		);
 		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
 
@@ -495,6 +517,55 @@ class OrderMigrator {
 	}
 
 	/**
+	 * Whether WooCommerce stores orders in its own tables (HPOS) rather than wp_posts.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @return bool
+	 */
+	private function uses_hpos(): bool {
+		return class_exists( \Automattic\WooCommerce\Utilities\OrderUtil::class )
+			&& \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+	}
+
+	/**
+	 * Read a WC order meta value from whichever storage holds the order.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @param int            $wc_order_id WC order ID.
+	 * @param \WC_Order|null $wc_order    Loaded order, null when WooCommerce isn't loaded.
+	 * @param string         $key         Meta key.
+	 *
+	 * @return mixed
+	 */
+	private function get_order_meta( int $wc_order_id, $wc_order, string $key ) {
+		return $wc_order ? $wc_order->get_meta( $key, true, 'edit' ) : get_post_meta( $wc_order_id, $key, true );
+	}
+
+	/**
+	 * Write a WC order meta value to whichever storage holds the order.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @param int            $wc_order_id WC order ID.
+	 * @param \WC_Order|null $wc_order    Loaded order, null when WooCommerce isn't loaded.
+	 * @param string         $key         Meta key.
+	 * @param mixed          $value       Meta value.
+	 *
+	 * @return void
+	 */
+	private function set_order_meta( int $wc_order_id, $wc_order, string $key, $value ): void {
+		if ( ! $wc_order ) {
+			update_post_meta( $wc_order_id, $key, $value );
+			return;
+		}
+
+		$wc_order->update_meta_data( $key, $value );
+		$wc_order->save_meta_data();
+	}
+
+	/**
 	 * Whether a WC order's prices were entered with tax.
 	 *
 	 * @since 2.7.0
@@ -584,10 +655,20 @@ class OrderMigrator {
 	 * @return array<string, string>
 	 */
 	private function build_billing_address( int $buyer_id, int $wc_order_id ): array {
-		$first = (string) get_post_meta( $wc_order_id, '_billing_first_name', true );
-		$last  = (string) get_post_meta( $wc_order_id, '_billing_last_name', true );
-		$email = (string) get_post_meta( $wc_order_id, '_billing_email', true );
-		$phone = (string) get_post_meta( $wc_order_id, '_billing_phone', true );
+		$wc_order = function_exists( 'wc_get_order' ) ? wc_get_order( $wc_order_id ) : null;
+		$billing  = function ( string $field ) use ( $wc_order, $wc_order_id ): string {
+			if ( $wc_order instanceof \WC_Order ) {
+				$getter = 'get_billing_' . $field;
+				return (string) $wc_order->$getter();
+			}
+
+			return (string) get_post_meta( $wc_order_id, '_billing_' . $field, true );
+		};
+
+		$first = $billing( 'first_name' );
+		$last  = $billing( 'last_name' );
+		$email = $billing( 'email' );
+		$phone = $billing( 'phone' );
 
 		if ( $buyer_id > 0 ) {
 			$user = get_userdata( $buyer_id );
@@ -612,14 +693,11 @@ class OrderMigrator {
 			'billing_last_name'  => $last,
 			'billing_email'      => $email,
 			'billing_phone'      => $phone,
-			'billing_zip_code'   => (string) get_post_meta( $wc_order_id, '_billing_postcode', true ),
-			'billing_address'    => trim(
-				(string) get_post_meta( $wc_order_id, '_billing_address_1', true ) . ' ' .
-				(string) get_post_meta( $wc_order_id, '_billing_address_2', true )
-			),
-			'billing_country'    => (string) get_post_meta( $wc_order_id, '_billing_country', true ),
-			'billing_state'      => (string) get_post_meta( $wc_order_id, '_billing_state', true ),
-			'billing_city'       => (string) get_post_meta( $wc_order_id, '_billing_city', true ),
+			'billing_zip_code'   => $billing( 'postcode' ),
+			'billing_address'    => trim( $billing( 'address_1' ) . ' ' . $billing( 'address_2' ) ),
+			'billing_country'    => $billing( 'country' ),
+			'billing_state'      => $billing( 'state' ),
+			'billing_city'       => $billing( 'city' ),
 		);
 	}
 
@@ -630,11 +708,9 @@ class OrderMigrator {
 	 * @return string UTC datetime string.
 	 */
 	private function to_gmt( string $local ): string {
-		if ( ! empty( $local ) && '0000-00-00 00:00:00' !== $local ) {
-			$timestamp = strtotime( $local );
-			if ( false !== $timestamp ) {
-				return gmdate( 'Y-m-d H:i:s', $timestamp );
-			}
+		// WordPress runs PHP in UTC, so strtotime() would read the local date as UTC.
+		if ( ! empty( $local ) && '0000-00-00 00:00:00' !== $local && false !== strtotime( $local ) ) {
+			return get_gmt_from_date( $local );
 		}
 		return gmdate( 'Y-m-d H:i:s' );
 	}
