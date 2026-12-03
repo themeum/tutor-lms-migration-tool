@@ -446,12 +446,16 @@ class StudentProgress implements StudentProgressInterface {
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Table names and integer lists only.
 		// The quiz progress row holds when the student started the quiz.
 		$progress_table = $wpdb->prefix . 'sensei_lms_progress';
-		$started_select = $this->table_exists( $progress_table )
+		$has_progress   = $this->table_exists( $progress_table );
+		$started_select = $has_progress
 			? "(SELECT p.started_at FROM {$progress_table} p WHERE p.type = 'quiz' AND p.post_id = s.quiz_id AND p.user_id = s.user_id LIMIT 1)"
+			: 'NULL';
+		$status_select  = $has_progress
+			? "(SELECT p.status FROM {$progress_table} p WHERE p.type = 'quiz' AND p.post_id = s.quiz_id AND p.user_id = s.user_id LIMIT 1)"
 			: 'NULL';
 
 		$rows = $wpdb->get_results(
-			"SELECT s.id, s.quiz_id, s.user_id, s.final_grade, s.created_at, {$started_select} AS started_at
+			"SELECT s.id, s.quiz_id, s.user_id, s.final_grade, s.created_at, {$started_select} AS started_at, {$status_select} AS quiz_status
 			FROM {$submissions_table} s
 			WHERE s.quiz_id IN ({$quiz_in}) AND s.user_id > 0{$user_clause}
 			ORDER BY s.id ASC"
@@ -492,6 +496,12 @@ class StudentProgress implements StudentProgressInterface {
 
 		$attempts = array();
 		foreach ( $rows as $row ) {
+			// Answers saved with "Save quiz" but never submitted. Without a progress row there is
+			// no sign of a draft, so the submission is kept.
+			if ( null !== $row->quiz_status && ! $this->is_submitted( (string) $row->quiz_status, $row->final_grade ) ) {
+				continue;
+			}
+
 			$answers  = $answers_by_submission[ (int) $row->id ] ?? array();
 			$ended_at = $submitted_at[ (int) $row->id ] ?? (string) $row->created_at;
 			$started  = ! empty( $row->started_at ) && $row->started_at <= $ended_at ? (string) $row->started_at : (string) $row->created_at;
@@ -548,7 +558,7 @@ class StudentProgress implements StudentProgressInterface {
 
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- Integer lists only.
 		$comments = $wpdb->get_results(
-			"SELECT comment_ID, comment_post_ID, user_id, comment_date
+			"SELECT comment_ID, comment_post_ID, user_id, comment_date, comment_approved
 			FROM {$wpdb->comments}
 			WHERE comment_type = 'sensei_lesson_status'
 			AND comment_post_ID IN ({$lesson_in}) AND user_id > 0{$user_clause}
@@ -571,6 +581,11 @@ class StudentProgress implements StudentProgressInterface {
 
 			// A lesson status without quiz data is a lesson completion, not a quiz submission.
 			if ( empty( $answers_map ) && '' === $asked_csv && ! is_numeric( $grade ) ) {
+				continue;
+			}
+
+			// Answers saved with "Save quiz" but never submitted (the lesson is still in progress).
+			if ( ! $this->is_submitted( (string) $comment->comment_approved, is_numeric( $grade ) ? $grade : null ) ) {
 				continue;
 			}
 
@@ -601,6 +616,23 @@ class StudentProgress implements StudentProgressInterface {
 		}
 
 		return $attempts;
+	}
+
+	/**
+	 * Whether Sensei counts a quiz as submitted, as Sensei_Quiz::is_quiz_completed() does:
+	 * submitted and awaiting grading ('ungraded'), or graded (a final grade or a graded status).
+	 * Answers kept with "Save quiz" leave the quiz 'in-progress' with no grade.
+	 *
+	 * @param string $status      Quiz progress status (comment status in comment storage).
+	 * @param mixed  $final_grade Final grade, or null when there is none.
+	 * @return bool
+	 */
+	private function is_submitted( string $status, $final_grade ): bool {
+		if ( null !== $final_grade && '' !== $final_grade ) {
+			return true;
+		}
+
+		return in_array( $status, array( 'ungraded', 'graded', 'passed', 'failed' ), true );
 	}
 
 	/**
@@ -860,9 +892,13 @@ class StudentProgress implements StudentProgressInterface {
 				$achieved_mark = (float) $answer['points'];
 				$is_correct    = $achieved_mark > 0 ? 1 : 0;
 			} elseif ( $is_manual ) {
-				// Awaiting instructor review, as Tutor stores it.
+				// Awaiting instructor review, as Tutor stores it (also when skipped).
 				$achieved_mark = 0.0;
 				$is_correct    = null;
+			} elseif ( '' === $given_answer ) {
+				// Skipped: no marks, as Tutor grades an unanswered question.
+				$achieved_mark = 0.0;
+				$is_correct    = 0;
 			} else {
 				// Not graded in Sensei (a manually graded quiz): Tutor grades these types on submission.
 				$is_correct    = $this->is_given_answer_correct( $given_answer, $tutor_question ) ? 1 : 0;
@@ -1015,6 +1051,11 @@ class StudentProgress implements StudentProgressInterface {
 	 */
 	private function format_given_answer( $value, $tutor_question ): string {
 		global $wpdb;
+
+		// A skipped question has no answer; never map it onto an option (True/False would become "False").
+		if ( $this->is_empty_answer( $value ) ) {
+			return '';
+		}
 
 		$type = (string) $tutor_question->question_type;
 
