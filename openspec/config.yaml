@@ -1,5 +1,11 @@
 schema: spec-driven
 
+context: |
+  Every migration proposal, design, spec and task list must follow the rules in
+  .claude/rules/data-migration.md (scope per data domain, step order, source data
+  kept, batching and idempotency, per-record failure handling, order/earnings/date
+  mapping, testing). Name any source data Tutor cannot represent as out of scope.
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.

@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A WordPress plugin that migrates another LMS's data into Tutor LMS: LearnDash (`ld`), LearnPress (`lp`), LifterLMS (`lif`) and Sensei LMS (`sensei`), plus a WooCommerce → Tutor native sales-data migration. It needs Tutor LMS active and the source LMS's data in the same database (the Sensei flow is only loaded when Sensei is active). Minimum PHP is 7.2 (`readme.txt`), so avoid PHP 8-only syntax in shipped code; `inc/Seeders/` is dev tooling and already uses PHP 8 (`static` return types).
+A WordPress plugin that migrates another LMS's data into Tutor LMS: LearnDash (`ld`), LearnPress (`lp`), LifterLMS (`lif`) and Sensei LMS (`sensei`), plus a WooCommerce → Tutor native sales-data migration. It needs Tutor LMS active and the source LMS's data in the same database (the Sensei flow is only loaded when Sensei is active). Minimum PHP is 7.4 (`Requires PHP` in `readme.txt` and the plugin header), so avoid PHP 8-only syntax in shipped code; `inc/Seeders/` is dev tooling and already uses PHP 8 (`static` return types).
+
+Rules for building or changing any migration (step order, keeping source data, idempotency, failure handling, money and date mapping, and where the LearnDash/LearnPress/LifterLMS flows still fall short) are in `.claude/rules/data-migration.md`. Follow them for new source LMSs.
 
 ## Commands
 
