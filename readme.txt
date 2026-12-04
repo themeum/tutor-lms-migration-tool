@@ -5,22 +5,20 @@ Tags: LMS, migration, course, elearning, education
 Requires at least: 5.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.6.0
+Stable tag: 2.7.0
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
 Migrate your courses, lessons, quizzes, enrollments, sales data, and more from other LMS plugins to Tutor LMS.
 
 == Description ==
-
 Your courses, students, and sales data took months, maybe years, to build. Switching LMS platforms shouldn't put any of that at risk.
 
-The [Tutor LMS](https://tutorlms.com/) Migration Tool moves everything from your existing LMS straight into Tutor LMS without data loss, manual re-uploads, or complicated setup. Courses, lessons, quizzes, assignments, student progress, enrollment records, sales history, reviews, and instructor data all transfer cleanly in one go.
+The Tutor LMS Migration Tool moves everything from your existing LMS straight into [Tutor LMS](https://tutorlms.com/) without data loss, manual re-uploads, or complicated setup. Courses, lessons, quizzes, assignments, student progress, enrollment records, sales history, reviews, and instructor data all transfer cleanly in one go.
 
-Already on LearnDash, LearnPress, or LifterLMS? This tool handles the full migration pipeline for all three. Running an eLearning store on WooCommerce? It covers that too, including orders, subscriptions, and coupons.
+Already on LearnDash, LearnPress, LifterLMS, or Sensei LMS? This tool handles the full migration pipeline for all four. Running an eLearning store on WooCommerce? It covers that too, including orders, subscriptions, and coupons.
 
-No database errors. No content mismatches. No rebuilding from scratch. The one-click auto migration takes care of everything under the hood, so by the time it finishes, you're already where you need to be. Same courses. Same students. Same history. Just a better platform running it all.
-
+No database errors. No content mismatches. No rebuilding from scratch. The one-click auto-migration takes care of everything under the hood, so by the time it finishes, you're already where you need to be. Same courses. Same students. Same history. Just a better platform running it all.
 It's not a migration. It's an upgrade.
 
 = KEY FEATURES =
@@ -33,14 +31,16 @@ It's not a migration. It's an upgrade.
 * Easy-to-use migration interface
 * Built specifically for Tutor LMS
 
-Currently, Tutor LMS Migration Tool supports migration from:
+**Currently, Tutor LMS Migration Tool supports migration from:**
 
 * LearnDash
 * LearnPress
 * LifterLMS
+* Sensei LMS
 * WooCommerce to Tutor LMS Native eCommerce
 
-We're continuously working on expanding compatibility with more LMS platforms.
+**Note:** We're gradually adding migration support for more LMS plugins to the Tutor LMS Migration Tool. If you'd like to migrate from a specific LMS to Tutor LMS, [let us know by email](mailto:partners@tutorlms.com) or share your request in the [Tutor LMS Community](https://www.facebook.com/groups/tutorlms/).
+
 
 = PRE-REQUISITES =
 
@@ -48,13 +48,14 @@ Before starting your migration, make sure you have the following plugins install
 
 **Required:**
 
-* Tutor LMS (v4.0 or later)
+* [Tutor LMS](https://wordpress.org/plugins/tutor/) (v4.0 or later)
 
 Depending on your migration source, you'll also need:
 
 * LearnDash (v4.0 or later)
 * LearnPress (v4.0 or later)
 * LifterLMS (v8.0 or later)
+* Sensei LMS (v4.0 or later)
 * WooCommerce (v10.0 or later)
 * WooCommerce Subscriptions (v7.8 or later)
 
@@ -65,7 +66,6 @@ You need the mentioned versions or later for the migration to work properly.
 = GETTING STARTED =
 
 After installing the Tutor LMS Migration Tool, go to **Tutor LMS > Tools > Migration** in your WordPress dashboard.
-
 Choose your migration source and click **Migrate Now**.
 
 Below is a list of supported data for each migration.
@@ -116,6 +116,21 @@ Watch the complete LifterLMS to Tutor LMS migration walkthrough:
 
 https://www.youtube.com/watch?v=YhrPgiPKeNQ
 
+**Sensei LMS Migration** supports:
+
+* Courses
+* Modules
+* Course Categories
+* Tags
+* Lessons and lesson metadata (duration, preview status, and video embeds)
+* Quizzes and question types (multiple-choice, true/false, gap-fill/fill-in-the-blank, and open-ended)
+* Student Course Enrollments
+* Student Progress (lesson completion and quiz attempts)
+* WooCommerce Monetization
+* Order Records
+* Course Reviews
+* Teacher Roles (migrated to approved Tutor LMS instructors)
+
 **WooCommerce to Tutor LMS Native eCommerce Migration** supports the following data migration:
 
 * Orders
@@ -133,7 +148,6 @@ With Tutor LMS Migration Tool you can also separately export the data to your lo
 == Installation ==
 
 = Minimum Requirements =
-
 * PHP version 7.2 or greater (PHP 7.4 or greater is recommended)
 * MySQL version 5.0 or greater (MySQL 5.6 or greater is recommended)
 
@@ -147,7 +161,7 @@ On the Add Plugins page, use the search bar to type â€œTutor LMS Migration Toolâ
 
 To install Tutor LMS Migration Tool manually, you need to download the plugin and upload it to your webserver via any FTP application.
 
-The WordPress codex contains [instructions on how to do this here](https://codex.wordpress.org/Managing_Plugins#Manual_Plugin_Installation).
+The WordPress codex contains [instructions on how to do this here](https://wordpress.org/documentation/article/manage-plugins/#Manual_Plugin_Installation).
 
 == Frequently Asked Questions ==
 
@@ -166,6 +180,7 @@ Currently, the Tutor LMS Migration Tool supports migration from:
 * LearnDash
 * LearnPress
 * LifterLMS
+* Sensei LMS
 * WooCommerce to Tutor LMS Native eCommerce
 
 We're continuously working on adding support for more migration sources.
@@ -183,7 +198,6 @@ No. Student enrollment data, course progress, and completion status are all migr
 Media files linked within your courses are preserved. The migration tool maps existing media to the new Tutor LMS course structure. No need to re-upload.
 
 = Is it safe to migrate a live website? =
-
 Yes. However, we strongly recommend creating a full website backup before starting the migration. For large production websites, testing the migration on a staging site first is considered best practice.
 
 = Where can I find the migration guides? =
@@ -199,8 +213,16 @@ You can find the complete documentation and step-by-step migration guides in our
 
 == Changelog ==
 
-= 2.6.0 - 01 September, 2026 =
+= 2.7.0 - 03 December, 2026 =
+New: Added Sensei LMS to Tutor LMS migration support (Sensei 4.x and above).
+New: Migrate Sensei LMS courses, modules, and taxonomies (categories, tags) to Tutor LMS courses, topics, and categories.
+New: Migrate Sensei LMS course lessons with metadata, including duration, preview status, and video embeds.
+New: Migrate Sensei LMS quizzes and question types: multiple choice, true/false, gap fill, and open-ended to Tutor LMS.
+New: Migrate learner enrollments and progress, including lesson completion and quiz attempts.
+New: Migrate Sensei WooCommerce monetization, order records, and course reviews.
+New: Migrate Sensei LMS teachers as approved Tutor LMS instructors.
 
+= 2.6.0 - 01 September, 2026 =
 New: Added support for importing LifterLMS course taxonomies, metadata, and reviews.
 New: Introduced a dedicated Enrollments section for migrating LifterLMS enrollment data.
 New: Added support for migrating learner progress from LifterLMS to Tutor LMS.
@@ -210,11 +232,9 @@ New: Added support for migrating LifterLMS eCommerce orders to native Tutor LMS 
 Update: Improved LifterLMS course, order, review, and subscription imports with batch processing for better migration performance.
 
 = 2.5.4 - 19 August, 2026 =
-
 Update: WordPress 7.0 compatibility updated.
 
 = 2.5.0 - 18 August, 2026 =
-
 New: Added course taxonomy import support. (LearnDash, LearnPress)
 New: Added course meta import support. (LearnPress)
 New: Added course pricing migration to Tutor LMS native e-commerce. (LearnPress)
@@ -233,17 +253,14 @@ Fix: Fixed a crash issue during quiz migration. (LearnDash)
 Fix: Fixed an accuracy issue with course progress import. (LearnDash)
 
 = 2.4.1 - 11 November, 2025 =
-
 Fix: LearnDash to Tutor LMS migration fails due to permission issue.
 
 = 2.4.0 - 15 October, 2025 =
-
 New: Migrate orders from WooCommerce to Tutor Native, including associated enrollments, customers, and earnings.
 New: Migrate subscriptions from WooCommerce to Tutor Native, including related enrollments, customers, and earnings.
 New: Migrate coupons from WooCommerce to Tutor Native.
 
 = 2.3.0 - 14 July, 2025 =
-
 New: Added support for migrating assignments from LearnDash to Tutor LMS.
 New: Student progress (lessons, assignments, and quiz attempts) can now be migrated from LearnDash to Tutor LMS.
 New: Course reviews from the LearnDash Course Review addon can now be migrated to Tutor LMS.
@@ -253,7 +270,6 @@ New: Orders migrated to Tutor Native or Tutor WooCommerce are now reflected in t
 Update: Migrate LearnDash Native Orders to Tutor WooCommerce and Easy Digital Downloads.
 Update: Migrate LearnDash "Buy Now" courses to Tutor WooCommerce and Easy Digital Downloads products.
 Fix: Fixed an issue where the course builder would crash when opening a quiz migrated from LearnDash to Tutor LMS.
-
 = 2.2.2 - 29 August, 2024 =
 
 Fix: Security vulnerabilities
@@ -290,7 +306,6 @@ Fix: Security vulnerabilities
 * New: Certificates will be generated for respective Students after migration to LearnDash
 * New: LearnDash Ecommerce Products will be migrated to Tutor LMS WooCommerce now
 * New: LearnDash Closed Type course data will be migrated to WooCommerce and EDD (If Price Field not empty or 0)
-
 = 2.0.0 - 29 June, 2022 =
 
 * New: New design is introduced for the Migration Tool to make it more user friendly
@@ -304,7 +319,6 @@ Fix: Security vulnerabilities
 * Added: LearnDash to Tutor LMS Migration Tool
 
 = 1.0.3 - 04 December, 2019 =
-
 * Updated: migration page design fix
 
 = 1.0.2 - 03 December, 2019 =
@@ -313,7 +327,7 @@ Fix: Security vulnerabilities
 
 = 1.0.1 - 03 December, 2019 =
 
-* Updated: Design tweeks
+* Updated: Design tweaks
 
 = 1.0.0 - 28 November, 2019 =
 
