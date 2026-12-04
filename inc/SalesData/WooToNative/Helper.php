@@ -153,6 +153,62 @@ class Helper {
 	}
 
 	/**
+	 * Get Tutor order item prices for a WooCommerce order line.
+	 *
+	 * WooCommerce doesn't treat a product sale as a discount: the line subtotal
+	 * is already the sale price, and only coupons count in the order's discount
+	 * total. Tutor records the regular price, the sale price, and the price after
+	 * the coupon, and shows the sale part as the order's discount. WooCommerce
+	 * doesn't keep the regular price on the order, so the product's regular price
+	 * is used, and a sale is only counted when the line was sold below it.
+	 *
+	 * All amounts are for the whole line and exclude tax, like the line subtotal.
+	 *
+	 * @since 2.7.0
+	 *
+	 * @param float $regular_unit_price The product's regular price (0 if unknown).
+	 * @param int   $quantity           Line quantity.
+	 * @param float $line_subtotal      Line price before coupons, excluding tax.
+	 * @param float $line_subtotal_tax  Tax on the line subtotal.
+	 * @param float $line_total         Line price after coupons, excluding tax.
+	 * @param bool  $prices_include_tax Whether the store's prices are entered with tax.
+	 *
+	 * @return array {
+	 *     @type float      $regular_price  Regular price of the line.
+	 *     @type float|null $sale_price     Price before coupons when below the regular price.
+	 *     @type float|null $discount_price Price after coupons when a coupon lowered it.
+	 *     @type float      $sale_discount  Regular price minus sale price (0 if not on sale).
+	 * }
+	 */
+	public static function get_order_item_prices( float $regular_unit_price, int $quantity, float $line_subtotal, float $line_subtotal_tax, float $line_total, bool $prices_include_tax ): array {
+		$decimals = function_exists( 'wc_get_price_decimals' ) ? wc_get_price_decimals() : 2;
+		$quantity = max( 1, $quantity );
+
+		// Price before coupons. Old orders may have no subtotal: fall back to the total.
+		$paid = $line_subtotal > 0 ? $line_subtotal : max( 0.0, $line_total );
+
+		$regular = 0.0;
+		if ( $regular_unit_price > 0 ) {
+			$regular = $regular_unit_price * $quantity;
+			if ( $prices_include_tax && $line_subtotal_tax > 0 && $paid > 0 ) {
+				// The regular price was entered with tax; bring it to the line's tax-exclusive basis.
+				$regular = $regular * $paid / ( $paid + $line_subtotal_tax );
+			}
+			$regular = round( $regular, $decimals );
+		}
+
+		$sale_discount = ( $paid > 0 && $regular > $paid ) ? round( $regular - $paid, $decimals ) : 0.0;
+		$coupon_used   = $line_total >= 0 && round( $line_total, $decimals ) < round( $paid, $decimals );
+
+		return array(
+			'regular_price'  => $sale_discount > 0 ? $regular : round( $paid, $decimals ),
+			'sale_price'     => $sale_discount > 0 ? round( $paid, $decimals ) : null,
+			'discount_price' => $coupon_used ? round( $line_total, $decimals ) : null,
+			'sale_discount'  => $sale_discount,
+		);
+	}
+
+	/**
 	 * Filter Orders and Order Count from subscriptions.
 	 *
 	 * @since 2.4.0

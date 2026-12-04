@@ -87,6 +87,15 @@ class Orders extends Singleton implements MigrationTemplate {
 	private $transformed_order_item_data;
 
 	/**
+	 * Sale discount of the transformed course items (regular minus sale price).
+	 *
+	 * @since 2.7.0
+	 *
+	 * @var float
+	 */
+	private $sale_discount_total = 0.0;
+
+	/**
 	 * Tutor order model
 	 *
 	 * @since 2.4.0
@@ -243,8 +252,9 @@ class Orders extends Singleton implements MigrationTemplate {
 	 * @return MigrationTemplate
 	 */
 	public function transform(): MigrationTemplate {
-		$this->transform_order_data( $this->wc_order );
+		// Items first: the order data needs their sale discount.
 		$this->transform_order_item_data( $this->wc_order );
+		$this->transform_order_data( $this->wc_order );
 		$this->transform_order_meta_data( $this->wc_order );
 
 		return $this;
@@ -271,6 +281,13 @@ class Orders extends Singleton implements MigrationTemplate {
 		$coupon      = ! empty( $wc_coupon ) ? reset( $wc_coupon ) : null;
 		$coupon_code = ! empty( $coupon ) ? $coupon->get_code() : null;
 
+		// WooCommerce counts only coupons as discounts and its subtotal is the sale price.
+		// Tutor's subtotal is the regular price, and the sale shows as a flat discount.
+		// A discount without a coupon is a manual one, entered on the order.
+		$sale_discount   = $this->sale_discount_total;
+		$manual_discount = $coupon ? 0.0 : (float) $order->get_discount_total();
+		$discount_amount = $sale_discount + $manual_discount;
+
 		$data = array(
 			'parent_id'        => $order->get_parent_id(),
 			'transaction_id'   => $order->get_transaction_id(),
@@ -287,9 +304,9 @@ class Orders extends Singleton implements MigrationTemplate {
 			'net_payment'      => $order->get_total() - $order->get_total_refunded(),
 			'coupon_code'      => $coupon_code,
 			'coupon_amount'    => $coupon ? $order->get_discount_total() : 0.00,
-			'discount_type'    => $coupon ? Helper::get_coupon_discount_type( new \WC_Coupon( $coupon_code ) ) : null,
-			'discount_amount'  => ! $coupon ? $order->get_discount_total() : 0.00,
-			'discount_reason'  => '',
+			'discount_type'    => $discount_amount > 0 ? 'flat' : null,
+			'discount_amount'  => $discount_amount,
+			'discount_reason'  => $sale_discount > 0 ? __( 'Sale discount', 'tutor-lms-migration-tool' ) : '',
 			'fees'             => $order->get_total_fees(),
 			'earnings'         => ( $order->get_total() - $order->get_total_refunded() ) - $order->get_total_fees(),
 			'refund_amount'    => $order->get_total_refunded(),
@@ -302,7 +319,12 @@ class Orders extends Singleton implements MigrationTemplate {
 			'updated_by'       => $order->get_user_id() ?? 0,
 		);
 
-		$this->transformed_order_data = Helper::filter_subscription_order_item( $data, $order );
+		$data = Helper::filter_subscription_order_item( $data, $order );
+		if ( $data && $sale_discount > 0 ) {
+			$data['subtotal_price'] = round( (float) $data['subtotal_price'] + $sale_discount, wc_get_price_decimals() );
+		}
+
+		$this->transformed_order_data = $data;
 	}
 
 	/**
@@ -348,8 +370,9 @@ class Orders extends Singleton implements MigrationTemplate {
 	 * @return void
 	 */
 	public function transform_order_item_data( WC_Order $order ) {
-		$transformed_items = array();
-		$items             = $order->get_items();
+		$transformed_items         = array();
+		$items                     = $order->get_items();
+		$this->sale_discount_total = 0.0;
 
 		foreach ( $items as $item ) {
 			$product = $item->get_product();
@@ -370,19 +393,23 @@ class Orders extends Singleton implements MigrationTemplate {
 
 			$this->order_course_id = $course->post_id;
 
-			$regular_price  = $product->get_regular_price();
-			$sale_price     = $product->get_sale_price();
-			$discount_price = null;
+			// Prices the line was sold at; the product's current sale price may differ.
+			$prices = Helper::get_order_item_prices(
+				(float) $product->get_regular_price(),
+				(int) $item->get_quantity(),
+				(float) $item->get_subtotal(),
+				(float) $item->get_subtotal_tax(),
+				(float) $item->get_total(),
+				(bool) $order->get_prices_include_tax()
+			);
 
-			if ( $sale_price > 0 && $sale_price < $regular_price ) {
-				$discount_price = $regular_price - $sale_price;
-			}
+			$this->sale_discount_total += $prices['sale_discount'];
 
 			$transformed_items[] = array(
 				'item_id'        => $course->post_id,
-				'regular_price'  => wc_format_decimal( $regular_price ),
-				'sale_price'     => wc_format_decimal( $sale_price ),
-				'discount_price' => wc_format_decimal( $discount_price ),
+				'regular_price'  => wc_format_decimal( $prices['regular_price'] ),
+				'sale_price'     => null === $prices['sale_price'] ? null : wc_format_decimal( $prices['sale_price'] ),
+				'discount_price' => null === $prices['discount_price'] ? null : wc_format_decimal( $prices['discount_price'] ),
 			);
 		}
 
