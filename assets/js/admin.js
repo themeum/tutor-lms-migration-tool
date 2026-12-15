@@ -56,13 +56,36 @@ jQuery(document).ready(function ($) {
      */
     var checkProgress;
     function isBatchedMigrationVendor(vendor) {
-        return vendor === 'ld' || vendor === 'lp' || vendor === 'lif' || vendor === 'sensei';
+        return vendor === 'ld' || vendor === 'lp' || vendor === 'lif' || vendor === 'sensei' || vendor === 'masteriyo';
     }
+
+    /**
+     * Masteriyo: show the per-run report (data not migrated, or migrated differently).
+     */
+    function load_masteriyo_report() {
+        var $box = $('#tlmt-masteriyo-report');
+        if (!$box.length) {
+            return;
+        }
+        postWithTutorNonce({ action: 'tlmt_masteriyo_migration_report' }).done(function (res) {
+            var entries = (res && res.success && res.data && res.data.entries) || [];
+            var $list = $box.find('.tlmt-masteriyo-report-list').empty();
+            if (!entries.length) {
+                $box.hide();
+                return;
+            }
+            entries.forEach(function (entry) {
+                $('<li/>').text(entry.message).appendTo($list);
+            });
+            $box.show();
+        });
+    }
+    load_masteriyo_report();
     function get_live_progress_course_migrating_info(final_types = 'lp') {
         $.ajax({
             url: ajaxurl,
             type: 'POST',
-            data: { action: '_get_' + final_types + '_live_progress_course_migrating_info' },
+            data: $.extend({}, getTutorMigrationNoncePayload(), { action: '_get_' + final_types + '_live_progress_course_migrating_info' }),
             success: function (data) {
                 if (data.success) {
                     if (data.data.migrated_count) {
@@ -86,6 +109,7 @@ jQuery(document).ready(function ($) {
         if (sectionSelector) {
             $(sectionSelector).find('.j-spinner').removeClass('tmtl_spin');
         }
+        load_masteriyo_report();
 
         $('.migrate-now-btn').removeAttr('disabled').removeClass('tutor-updating-message');
         $('.lp-error-modal').addClass('active');
@@ -133,6 +157,10 @@ jQuery(document).ready(function ($) {
         if ($that.attr('action') == 'sensei_migrate_all_data_to_tutor') {
             final_types = 'sensei';
             migration_vendor = 'sensei';
+        }
+        if ($that.attr('action') == 'masteriyo_migrate_all_data_to_tutor') {
+            final_types = 'masteriyo';
+            migration_vendor = 'masteriyo';
         }
 
         function finishCourseMigrationStep() {
@@ -398,8 +426,8 @@ jQuery(document).ready(function ($) {
     }
 
     function migrate_subscriptions($formData, final_types) {
-        // Sensei LMS has no subscriptions concept — skip directly to reviews.
-        if (final_types === 'sensei') {
+        // Sensei LMS and Masteriyo (free) have no subscriptions — skip directly to reviews.
+        if (final_types === 'sensei' || final_types === 'masteriyo') {
             migrate_reviews($formData, final_types);
             return;
         }
@@ -514,6 +542,7 @@ jQuery(document).ready(function ($) {
                     action: 'insert_tutor_migration_data'
                 });
             }
+            load_masteriyo_report();
 
             const res = (data && data.data) || {};
             const { total_course_count = 0, failed = [] } = res;

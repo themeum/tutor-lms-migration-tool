@@ -445,6 +445,42 @@ class Helper {
 	}
 
 	/**
+	 * Counts of Masteriyo data still to migrate, for the admin screen.
+	 *
+	 * @return array{courses:int, enrollments:int, orders:int, reviews:int}
+	 */
+	public static function counts(): array {
+		global $wpdb;
+
+		$post_count = function ( string $type ) use ( $wpdb ) {
+			return (int) $wpdb->get_var(
+				$wpdb->prepare( "SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_type = %s AND post_status NOT IN ('trash', 'auto-draft')", $type )
+			);
+		};
+
+		$items_table = $wpdb->prefix . 'masteriyo_user_items';
+		$enrollments = 0;
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $items_table ) ) === $items_table ) {
+			$enrollments = (int) $wpdb->get_var( "SELECT COUNT(id) FROM {$items_table} WHERE item_type = 'user_course'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+
+		$reviews = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(comment_ID) FROM {$wpdb->comments} WHERE comment_type IN (%s, %s)",
+				self::REVIEW_COMMENT,
+				self::QA_COMMENT
+			)
+		);
+
+		return array(
+			'courses'     => $post_count( self::COURSE ),
+			'enrollments' => $enrollments,
+			'orders'      => $post_count( self::ORDER ),
+			'reviews'     => $reviews,
+		);
+	}
+
+	/**
 	 * Raise PHP limits for a batch.
 	 *
 	 * @return void
