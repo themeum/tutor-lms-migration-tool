@@ -15,6 +15,7 @@ use Themeum\TutorLMSMigrationTool\Interfaces\StudentProgress as StudentProgressI
 use Themeum\TutorLMSMigrationTool\LDMigration\StudentProgress as LDStudentProgress;
 use Themeum\TutorLMSMigrationTool\LIFMigration\StudentProgress as LIFStudentProgress;
 use Themeum\TutorLMSMigrationTool\LPMigration\StudentProgress as LPStudentProgress;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\StudentProgress as MasteriyoStudentProgress;
 use Themeum\TutorLMSMigrationTool\MigrationTypes;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\StudentProgress as SenseiStudentProgress;
 
@@ -46,6 +47,8 @@ abstract class StudentProgressFactory {
 				return new LIFStudentProgress();
 			case MigrationTypes::SENSEI_TO_TUTOR:
 				return new SenseiStudentProgress();
+			case MigrationTypes::MASTERIYO_TO_TUTOR:
+				return new MasteriyoStudentProgress();
 			default:
 				break;
 		}

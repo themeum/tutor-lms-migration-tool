@@ -75,6 +75,25 @@ foreach ( array( 'course-category', 'course-tag', 'course_cat', 'course_tag', 'c
 	}
 }
 
+// Learner rows by seeded ID (guest and deleted-user rows have no seeded user).
+$seed_opt = get_option( 'tlmt_masteriyo_seed' );
+$seed_opt = is_array( $seed_opt ) ? $seed_opt : array();
+$item_ids = array_map( 'intval', $seed_opt['user_items'] ?? array() );
+$att_ids  = array_map( 'intval', $seed_opt['attempts'] ?? array() );
+if ( $item_ids ) {
+	$iin = implode( ',', $item_ids );
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}masteriyo_user_itemmeta WHERE user_item_id IN ($iin)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}masteriyo_user_items WHERE id IN ($iin)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}tlmt_migration_map WHERE lms = 'masteriyo' AND entity = 'enrollment' AND source_id IN ($iin)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+}
+if ( $att_ids ) {
+	$ain = implode( ',', $att_ids );
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}masteriyo_quiz_attempts WHERE id IN ($ain)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	$wpdb->query( "DELETE FROM {$wpdb->prefix}tlmt_migration_map WHERE lms = 'masteriyo' AND entity = 'attempt' AND source_id IN ($ain)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+}
+delete_option( 'tlmt_masteriyo_role_only_students_done' );
+delete_option( 'tlmt_masteriyo_guests_reported' );
+
 delete_option( 'tlmt_masteriyo_seed' );
 delete_option( 'tlmt_masteriyo_report' );
 delete_option( 'tlmt_masteriyo_managers_reported' );

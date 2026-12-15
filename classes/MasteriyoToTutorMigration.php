@@ -9,6 +9,7 @@
  */
 
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\CourseMigrator;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Enrollments;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Helper;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Users;
 use Themeum\TutorLMSMigrationTool\MigrationMap;
@@ -154,6 +155,12 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 				case 'courses':
 					wp_send_json_success( $this->migrate_courses( $this->is_first_batch( 'course' ) ) );
 					break;
+				case 'enrollments':
+					if ( ! $this->courses_migrated() ) {
+						wp_send_json_error( array( 'message' => __( 'Migrate the courses first: enrollments can only be added to migrated courses.', 'tutor-lms-migration-tool' ) ) );
+					}
+					wp_send_json_success( $this->migrate_enrollments( $this->is_first_batch( 'enrollment' ) ) );
+					break;
 				default:
 					wp_send_json_error( array( 'message' => __( 'Unknown migration type.', 'tutor-lms-migration-tool' ) ) );
 					break;
@@ -170,6 +177,36 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 		private function is_first_batch( string $step ): bool {
 			$key = self::VENDOR . "_{$step}_migration_start";
 			return ! empty( $_POST[ $key ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked in the router.
+		}
+
+		/**
+		 * Whether at least one Masteriyo course has been migrated.
+		 *
+		 * @return bool
+		 */
+		private function courses_migrated(): bool {
+			return Helper::map()->count( CourseMigrator::ENTITY, MigrationMap::STATUS_MIGRATED ) > 0;
+		}
+
+		/**
+		 * Enrollments step: enrollments with each student's progress and quiz attempts.
+		 *
+		 * @param bool $first_batch Whether this batch starts the step.
+		 *
+		 * @return array
+		 */
+		public function migrate_enrollments( bool $first_batch ): array {
+			if ( $first_batch ) {
+				delete_option( self::PROGRESS_OPT );
+				delete_option( Enrollments::ROLE_ONLY_DONE_OPT );
+				delete_option( 'tlmt_masteriyo_guests_reported' );
+				Helper::map()->clear( Enrollments::ENTITY, MigrationMap::STATUS_FAILED );
+			}
+
+			$result = Enrollments::run_batch( Helper::batch_size( 'enrollment', 20 ) );
+			update_option( self::PROGRESS_OPT, $result['migrated'], false );
+
+			return $result;
 		}
 
 		/**

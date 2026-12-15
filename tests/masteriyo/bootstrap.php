@@ -106,3 +106,55 @@ function tlmt_report_has( $text ) {
 	}
 	return false;
 }
+
+/**
+ * Let AJAX handlers return control instead of exiting, and act as an administrator.
+ *
+ * @return int Administrator user ID.
+ */
+function tlmt_ajax_setup() {
+	add_filter( 'wp_doing_ajax', '__return_true' );
+	add_filter(
+		'wp_die_ajax_handler',
+		function () {
+			return function () {
+				throw new RuntimeException( 'wp_die' );
+			};
+		}
+	);
+	$admin = get_users(
+		array(
+			'role'   => 'administrator',
+			'number' => 1,
+			'fields' => 'ID',
+		)
+	);
+	wp_set_current_user( (int) $admin[0] );
+	return (int) $admin[0];
+}
+
+/**
+ * Call an AJAX action with a valid Tutor nonce unless one is given; return the decoded JSON.
+ *
+ * @param string $action AJAX action.
+ * @param array  $post   POST data.
+ *
+ * @return array|null
+ */
+function tlmt_ajax( $action, array $post ) {
+	if ( ! isset( $post[ tutor()->nonce ] ) ) {
+		$post[ tutor()->nonce ] = wp_create_nonce( tutor()->nonce_action );
+	}
+	$_SERVER['REQUEST_METHOD'] = 'POST';
+	$_POST                     = $post;
+	$_REQUEST                  = $post;
+	ob_start();
+	try {
+		do_action( 'wp_ajax_' . $action );
+	} catch ( RuntimeException $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
+	}
+	$out      = ob_get_clean();
+	$_POST    = array();
+	$_REQUEST = array();
+	return '' === $out ? null : json_decode( $out, true );
+}

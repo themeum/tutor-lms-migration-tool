@@ -482,5 +482,193 @@ $orphan = wp_insert_post(
 update_post_meta( $orphan, '_course_id', $c6 );
 $seed['lessons']['orphan'] = $tag_post( $orphan );
 
+// ---------- Learner data ----------
+$items_table = $wpdb->prefix . 'masteriyo_user_items';
+$act_table   = $wpdb->prefix . 'masteriyo_user_activities';
+$att_table   = $wpdb->prefix . 'masteriyo_quiz_attempts';
+$seed['user_items'] = array();
+$seed['attempts']   = array();
+
+$enroll = function ( $key, $user_id, $course_id, $status, $start, $end = null, $meta = array() ) use ( &$seed, $wpdb, $items_table ) {
+	$wpdb->insert(
+		$items_table,
+		array(
+			'user_id'       => (string) $user_id,
+			'item_id'       => $course_id,
+			'item_type'     => 'user_course',
+			'status'        => $status,
+			'parent_id'     => 0,
+			'date_start'    => $start,
+			'date_modified' => $start,
+			'date_end'      => $end,
+		)
+	);
+	$id = (int) $wpdb->insert_id;
+	foreach ( $meta as $k => $v ) {
+		add_metadata( 'user_item', $id, $k, $v );
+	}
+	$seed['user_items'][ $key ] = $id;
+	return $id;
+};
+
+$activity = function ( $user_id, $item_id, $type, $status, $parent, $completed_at = null ) use ( $wpdb, $act_table ) {
+	$wpdb->insert(
+		$act_table,
+		array(
+			'user_id'         => $user_id,
+			'item_id'         => $item_id,
+			'activity_type'   => $type,
+			'activity_status' => $status,
+			'parent_id'       => $parent,
+			'created_at'      => '2026-02-10 05:00:00',
+			'modified_at'     => $completed_at ? $completed_at : '2026-02-11 05:00:00',
+			'completed_at'    => $completed_at,
+		)
+	);
+	return (int) $wpdb->insert_id;
+};
+
+$sa = $seed['users']['student_a'];
+$sb = $seed['users']['student_b'];
+$L  = $seed['lessons'];
+$Q  = $seed['questions'];
+
+$enroll( 'a_paid', $sa, $c1, 'active', '2026-02-10 04:00:00' );
+$enroll( 'a_closed_manual', $sa, $c3, 'active', '2026-02-12 18:30:00', null, array( '_source' => 'manual' ) );
+$enroll( 'b_closed_inactive', $sb, $c3, 'inactive', '2026-02-13 00:00:00' );
+$enroll( 'b_open_expired', $sb, $seed['courses']['open_empty'], 'active', '2025-01-01 00:00:00', '2025-06-01 00:00:00' );
+$enroll( 'b_registration_group', $sb, $seed['courses']['registration'], 'active', '2026-03-01 00:00:00', null, array( '_group_id' => 987654 ) );
+$enroll( 'guest', 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', $seed['courses']['open_empty'], 'active', '2026-03-01 00:00:00' );
+$enroll( 'deleted_user', 99999999, $seed['courses']['open_empty'], 'active', '2026-03-01 00:00:00' );
+
+// Student A: an older run of the course (retake) and the current, completed run.
+$old_run = $activity( $sa, $c1, 'course_progress', 'progress', 0 );
+$activity( $sa, $L['bunny'], 'lesson', 'completed', $old_run, '2026-02-10 06:00:00' );
+$run = $activity( $sa, $c1, 'course_progress', 'completed', 0, '2026-03-05 10:00:00' );
+$activity( $sa, $L['youtube'], 'lesson', 'completed', $run, '2026-02-20 08:15:00' );
+$activity( $sa, $L['selfhosted'], 'lesson', 'completed', $run, '2026-02-21 09:00:00' );
+$activity( $sa, $L['embed'], 'lesson', 'started', $run );
+$activity( $sa, $seed['quizzes']['all_types'], 'quiz', 'completed', $run, '2026-02-22 10:00:00' );
+
+// Student B: progress in the closed course, not complete.
+$b_run = $activity( $sb, $c3, 'course_progress', 'progress', 0 );
+$activity( $sb, $L['closed_lesson'], 'lesson', 'completed', $b_run, '2026-02-14 12:00:00' );
+
+// Quiz attempts graded by Masteriyo's own code.
+$controller = new \Masteriyo\RestApi\Controllers\Version1\QuizesController();
+$grade      = new ReflectionMethod( $controller, 'grade_quiz' );
+$grade->setAccessible( true );
+
+$attempt = function ( $key, $user_id, $quiz_id, $course_id, $answers, $status, $started, $ended, $review = array() ) use ( &$seed, $wpdb, $att_table, $grade, $controller ) {
+	$graded = $grade->invoke( $controller, $quiz_id, $answers );
+	if ( is_wp_error( $graded ) ) {
+		WP_CLI::error( $graded->get_error_message() );
+	}
+	$stored = $graded['answers'];
+	foreach ( $review as $qid => $r ) {
+		$stored[ $qid ] = array_merge( $stored[ $qid ], $r, array( 'is_reviewed' => true ) );
+	}
+	$wpdb->insert(
+		$att_table,
+		array(
+			'course_id'                => $course_id,
+			'quiz_id'                  => $quiz_id,
+			'user_id'                  => $user_id,
+			'total_questions'          => $graded['total_questions'],
+			'total_answered_questions' => $graded['total_answered_questions'],
+			'total_marks'              => $graded['total_marks'],
+			'total_attempts'           => 1,
+			'total_correct_answers'    => $graded['total_correct_answers'],
+			'total_incorrect_answers'  => $graded['total_incorrect_answers'],
+			'earned_marks'             => $graded['earned_marks'],
+			'answers'                  => maybe_serialize( $stored ),
+			'attempt_status'           => $status,
+			'attempt_started_at'       => $started,
+			'attempt_ended_at'         => $ended,
+		)
+	);
+	$seed['attempts'][ $key ] = (int) $wpdb->insert_id;
+};
+
+$full_answers = array(
+	$Q['tf']       => 'True',
+	$Q['bank']     => 'True',
+	$Q['single']   => 'Blue',
+	$Q['multi']    => array( 'A', 'C' ),
+	$Q['sortable'] => array( // Masteriyo's quiz page sends sortable answers as objects with a name.
+		array( 'name' => 'First' ),
+		array( 'name' => 'Second' ),
+		array( 'name' => 'Third' ),
+	),
+	$Q['matching'] => array(
+		array( 'prompt' => 'Cat', 'match' => 'Meow' ),
+		array( 'prompt' => 'Dog', 'match' => 'Woof' ),
+	),
+	$Q['text']     => 'My essay',
+);
+$attempt( 'a_pending', $sa, $q1, $c1, $full_answers, 'attempt_pending', '2026-02-22 09:00:00', '2026-02-22 09:20:00' );
+
+$second               = $full_answers;
+$second[ $Q['multi'] ] = array( 'A', 'B' );
+$second[ $Q['matching'] ] = array(
+	array( 'prompt' => 'Cat', 'match' => 'Woof' ),
+	array( 'prompt' => 'Dog', 'match' => 'Meow' ),
+);
+unset( $second[ $Q['sortable'] ] );
+$attempt(
+	'a_reviewed',
+	$sa,
+	$q1,
+	$c1,
+	$second,
+	'attempt_ended',
+	'2026-02-23 09:00:00',
+	'2026-02-23 09:30:00',
+	array(
+		$Q['text'] => array(
+			'points' => 2,
+			'note'   => 'Good example',
+		),
+	)
+);
+
+// An in-progress attempt: not migrated.
+$wpdb->insert(
+	$att_table,
+	array(
+		'course_id'          => $c1,
+		'quiz_id'            => $q1,
+		'user_id'            => $sa,
+		'total_questions'    => 0,
+		'answers'            => '',
+		'attempt_status'     => 'attempt_started',
+		'attempt_started_at' => '2026-02-24 09:00:00',
+	)
+);
+$seed['attempts']['a_started'] = (int) $wpdb->insert_id;
+
+// Old-format attempt (answers only) on the percentage quiz.
+$wpdb->insert(
+	$att_table,
+	array(
+		'course_id'          => $c1,
+		'quiz_id'            => $q2,
+		'user_id'            => $sa,
+		'total_questions'    => 2,
+		'total_marks'        => 2,
+		'earned_marks'       => 2,
+		'answers'            => maybe_serialize(
+			array(
+				$Q['q2_single'] => 'Yes',
+				$Q['bank']      => 'False',
+			)
+		),
+		'attempt_status'     => 'attempt_ended',
+		'attempt_started_at' => '2026-02-25 09:00:00',
+		'attempt_ended_at'   => '2026-02-25 09:05:00',
+	)
+);
+$seed['attempts']['a_old_format'] = (int) $wpdb->insert_id;
+
 update_option( 'tlmt_masteriyo_seed', $seed, false );
 WP_CLI::success( 'Seeded: ' . wp_json_encode( $seed ) );

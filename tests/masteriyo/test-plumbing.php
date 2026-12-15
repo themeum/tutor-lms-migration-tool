@@ -15,44 +15,7 @@ require __DIR__ . '/bootstrap.php';
 
 global $wpdb;
 
-// Make wp_send_json()/wp_die() return control instead of exiting.
-add_filter( 'wp_doing_ajax', '__return_true' );
-add_filter(
-	'wp_die_ajax_handler',
-	function () {
-		return function () {
-			throw new RuntimeException( 'wp_die' );
-		};
-	}
-);
-
-/**
- * Call an AJAX action and return the decoded JSON (or null when nothing was sent).
- */
-function tlmt_ajax( $action, array $post ) {
-	$_SERVER['REQUEST_METHOD'] = 'POST';
-	$_POST    = $post;
-	$_REQUEST = $post;
-	ob_start();
-	try {
-		do_action( 'wp_ajax_' . $action );
-	} catch ( RuntimeException $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
-	}
-	$out = ob_get_clean();
-	$_POST    = array();
-	$_REQUEST = array();
-	return '' === $out ? null : json_decode( $out, true );
-}
-
-$admin = get_users(
-	array(
-		'role'   => 'administrator',
-		'number' => 1,
-		'fields' => 'ID',
-	)
-);
-wp_set_current_user( (int) $admin[0] );
-
+$admin     = tlmt_ajax_setup();
 $nonce_key = tutor()->nonce;
 $nonce     = wp_create_nonce( tutor()->nonce_action );
 
@@ -101,7 +64,7 @@ $res = tlmt_ajax(
 tlmt_eq( false, $res['success'] ?? null, 'non-admin refused' );
 require_once ABSPATH . 'wp-admin/includes/user.php';
 wp_delete_user( $subscriber );
-wp_set_current_user( (int) $admin[0] );
+wp_set_current_user( $admin );
 
 // History handler writes one row, and only for Masteriyo. The LearnPress and LearnDash handlers
 // on the same shared action write a row for every vendor (known, deferred), so only the
