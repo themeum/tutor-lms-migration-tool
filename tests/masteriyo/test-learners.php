@@ -11,6 +11,7 @@
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Enrollments;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Helper;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\QuizAttempts;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Wishlists;
 use Themeum\TutorLMSMigrationTool\MigrationMap;
 
 require __DIR__ . '/bootstrap.php';
@@ -64,6 +65,7 @@ $counts     = function () use ( $wpdb, $sa, $sb ) {
 		'attempts'    => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_quiz_attempts WHERE user_id IN (%d, %d)", $sa, $sb ) ),
 		'answers'     => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_quiz_attempt_answers WHERE user_id IN (%d, %d)", $sa, $sb ) ),
 		'completions' => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE comment_type = 'course_completed' AND user_id IN (%d, %d)", $sa, $sb ) ),
+		'wishlist'    => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE meta_key = '_tutor_course_wishlist' AND user_id IN (%d, %d)", $sa, $sb ) ),
 	);
 };
 $attempt    = function ( $source_id ) use ( $wpdb ) {
@@ -89,6 +91,7 @@ try {
 			'attempts'    => 0,
 			'answers'     => 0,
 			'completions' => 0,
+			'wishlist'    => 1,
 		),
 		$counts(),
 		'refused step wrote nothing'
@@ -103,8 +106,8 @@ try {
 	WP_CLI::log( 'Enrollments, run 1' );
 	$r1 = tlmt_run_step( array( $migration, 'migrate_enrollments' ) );
 	tlmt_eq( 0, $r1['failed_total'], 'no failures' );
-	tlmt_eq( 7, $r1['total'], 'total = enrollment rows of migrated courses' );
-	tlmt_eq( 7, $r1['migrated'], 'migrated is cumulative and complete' );
+	tlmt_eq( 10, $r1['total'], 'total = enrollment rows + wishlist items of migrated courses' );
+	tlmt_eq( 10, $r1['migrated'], 'migrated is cumulative and complete' );
 	tlmt_eq( 0, $r1['remaining'], 'nothing remaining' );
 	$after1 = $counts();
 
@@ -205,10 +208,18 @@ try {
 	tlmt_eq( (float) $old->total_marks, (float) $old->earned_marks, 'old-format attempt graded: all correct' );
 	tlmt_eq( 'pass', $old->result ?? '', 'old-format attempt passed' );
 
+	// Wishlists.
+	$wish = $seed['wishlist'];
+	tlmt_check( (bool) tutor_utils()->is_wishlisted( $c['paid_full'], $sa ), 'wishlist item → Tutor wishlist' );
+	tlmt_eq( 1, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = '_tutor_course_wishlist' AND meta_value = %d", $sa, $c['registration'] ) ), 'course already in the Tutor wishlist not added twice' );
+	tlmt_eq( 2, $after1['wishlist'], 'student A has two wishlist courses' );
+	tlmt_eq( 'no user', Helper::map()->get( Wishlists::ENTITY, $wish['guest'] )->note ?? '', 'wishlist item without a user skipped' );
+	tlmt_eq( 'mto-wishlist-item', get_post_type( $wish['a_paid'] ), 'source wishlist item kept' );
+
 	// ---------- Run 2: nothing new ----------
 	WP_CLI::log( 'Enrollments, run 2' );
 	$r2 = tlmt_run_step( array( $migration, 'migrate_enrollments' ) );
-	tlmt_eq( 7, $r2['migrated'], 're-run: migrated unchanged' );
+	tlmt_eq( 10, $r2['migrated'], 're-run: migrated unchanged' );
 	tlmt_eq( $after1, $counts(), 're-run creates nothing' );
 
 	// ---------- Re-run after clearing the map: no duplicate enrollments or completions ----------

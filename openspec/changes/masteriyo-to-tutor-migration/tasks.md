@@ -27,7 +27,7 @@
 - [x] 3.2 `StudentProgress`: completed lessons and course completions with original times, started items and video positions not migrated, a retaken course migrating only its latest run; verify Tutor's progress bar and completion for partial and complete students.
 - [x] 3.3 `QuizAttempts`: ended and pending attempts only, both answer formats (old format re-graded from the answer text), pass/fail from the pass mark, answer-text matching for every migrated type, missing-question rows, pending review state, awarded points and instructor notes as feedback; verify in Tutor's quiz attempt details (student and instructor views) including retakes.
 - [x] 3.4 Enrollments step refuses to run before courses; verify the error message and that nothing is written.
-- [ ] 3.5 `Wishlists`: `mto-wishlist-item` → `_tutor_course_wishlist`, no duplicates on re-run, guest and unmigrated-course items skipped; verify the student's Tutor wishlist page.
+- [x] 3.5 `Wishlists`: `mto-wishlist-item` → `_tutor_course_wishlist`, no duplicates on re-run, guest and unmigrated-course items skipped; verify the student's Tutor wishlist page.
 
 ## 4. Sales data
 

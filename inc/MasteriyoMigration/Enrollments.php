@@ -1,6 +1,7 @@
 <?php
 /**
- * Masteriyo enrollments to Tutor enrollments, with each student's progress and quiz attempts.
+ * Masteriyo enrollments to Tutor enrollments, with each student's progress and quiz attempts,
+ * then wishlists.
  *
  * Masteriyo enrollments are `user_course` rows in `masteriyo_user_items` (dates in UTC, user_id
  * CHAR(32) that holds a session key for guests). Each row is processed once (map entity
@@ -113,8 +114,9 @@ class Enrollments {
 	 */
 	public static function run_batch( int $batch_size ): array {
 		$failed = 0;
+		$rows   = self::pending( $batch_size );
 
-		foreach ( self::pending( $batch_size ) as $row ) {
+		foreach ( $rows as $row ) {
 			try {
 				( new self() )->migrate_row( $row );
 			} catch ( \Throwable $e ) {
@@ -133,14 +135,20 @@ class Enrollments {
 			}
 		}
 
-		$has_more = count( self::pending( 1 ) ) > 0;
+		// Wishlists follow the enrollments, in the room left in this batch.
+		$room = $batch_size - count( $rows );
+		if ( $room > 0 ) {
+			$failed += Wishlists::run_batch( $room );
+		}
+
+		$has_more = count( self::pending( 1 ) ) > 0 || count( Wishlists::pending( 1 ) ) > 0;
 		if ( ! $has_more ) {
 			self::migrate_role_only_students();
 			self::report_guests();
 		}
 
-		$total     = self::count_total();
-		$processed = Helper::map()->count( self::ENTITY );
+		$total     = self::count_total() + Wishlists::count_total();
+		$processed = Helper::map()->count( self::ENTITY ) + Helper::map()->count( Wishlists::ENTITY );
 
 		return array(
 			'has_more'   => $has_more,

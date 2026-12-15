@@ -670,5 +670,27 @@ $wpdb->insert(
 );
 $seed['attempts']['a_old_format'] = (int) $wpdb->insert_id;
 
+// Wishlists (the Masteriyo wishlist add-on may be off: plain posts, as its repository writes them).
+$seed['wishlist'] = array();
+foreach ( array(
+	'a_paid'         => array( $sa, $c1 ),
+	'a_registration' => array( $sa, $seed['courses']['registration'] ),
+	'guest'          => array( 0, $c1 ),
+) as $key => $pair ) {
+	$id = wp_insert_post(
+		array(
+			'post_type'   => 'mto-wishlist-item',
+			'post_status' => 'publish',
+			'post_title'  => 'Wishlist item',
+			'post_author' => $pair[0],
+			'post_parent' => $pair[1],
+		)
+	);
+	update_post_meta( $id, '_tlmt_seed', 1 );
+	$seed['wishlist'][ $key ] = $id;
+}
+// Already in student A's Tutor wishlist: must not be added twice.
+add_user_meta( $sa, '_tutor_course_wishlist', $seed['courses']['registration'] );
+
 update_option( 'tlmt_masteriyo_seed', $seed, false );
 WP_CLI::success( 'Seeded: ' . wp_json_encode( $seed ) );
