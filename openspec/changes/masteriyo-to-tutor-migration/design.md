@@ -28,7 +28,9 @@ Analyzed: Masteriyo 3.5.2 (free) on the local site, plus Masteriyo's own Tutor �
 | Review | comment `mto_course_review`, rating in `comment_karma`, title in `_title` meta, replies via `comment_parent` | |
 | Q&A | comment `mto_course_qa`, threads via `comment_parent` | |
 | Announcement | `mto-course-announcement` post (add-on) | |
-| Roles | `masteriyo_instructor` (user meta `_approved`, `_instructor_apply_status`), `masteriyo_student` | |
+| Roles | `masteriyo_instructor` (user meta `_approved`, `_instructor_apply_status`), `masteriyo_student`, `masteriyo_manager` | Tutor has no manager role |
+| User profile | user meta `_profile_image_id`, `_public_profile_biographical_info`, `_public_profile_facebook_url`, `_public_profile_website_url`, `_public_profile_*` (phone, city, country…), `_billing_*` (first/last name, company, email, phone, city, postcode, country, state) | |
+| Content markup | block `masteriyo/login-link`; shortcodes from `includes/Shortcodes/` (`[masteriyo_courses]`, `[masteriyo_account]`, `[masteriyo_checkout]`…) | Render as raw text once Masteriyo is off |
 
 On this site: 1 draft sample course, 5 sections, 14 lessons, 2 quizzes, 15 multiple-choice questions; no enrollments, progress, attempts or orders. Test data must therefore be seeded (see Migration Plan).
 
@@ -47,7 +49,7 @@ On this site: 1 draft sample course, 5 sections, 14 lessons, 2 quizzes, 15 multi
 ## Decisions
 
 ### D1. Convert posts in place; questions become table rows
-Course, section, lesson and quiz posts change type in place (`mto-course` → `courses`, `mto-section` → `topics`, `mto-lesson` → `lesson`, `mto-quiz` → `tutor_quiz`) with `$wpdb->update` + `clean_post_cache()`, keeping status, author, dates, parent and `menu_order`. Because sections are already posts parented to the course and items are already parented to sections, no new topic posts are created and the mixed lesson/quiz order is preserved for free.
+Course, section, lesson and quiz posts change type in place (`mto-course` → `courses`, `mto-section` → `topics`, `mto-lesson` → `lesson`, `mto-quiz` → `tutor_quiz`) with `$wpdb->update` + `clean_post_cache()`, keeping status, author, dates, parent and `menu_order`. Because sections are already posts parented to the course and items are already parented to sections, no new topic posts are created and the mixed lesson/quiz order is preserved for free. Each lesson also gets `_tutor_course_id_for_lesson` = course ID, as the Sensei flow writes, because Tutor looks a lesson's course up by that meta rather than by the parent chain.
 `mto-question` posts stay as they are; their content is copied into `tutor_quiz_questions` / `tutor_quiz_question_answers`.
 *Alternative:* clone posts, as Masteriyo's own migrator does. Rejected: the rules require in-place conversion, and cloning would leave Masteriyo and Tutor showing the same course twice.
 
@@ -83,13 +85,17 @@ Points → `question_mark`; `post_excerpt` → description; `_answer_explanation
 - `_tutor_course_settings`: `maximum_students` ← `_enrollment_limit`; `enrollment_expiry` ← expiration duration when enabled; `course_enrollment_period = yes` with `enrollment_starts_at`/`enrollment_ends_at` ← `_enrollment_opens_on`/`_closes_on`.
 - Access mode: `open` → free + `_tutor_is_public_course = yes`; `need_registration` → free; `one_time` → paid with regular price, plus sale price only if the sale window is open at migration time (otherwise reported); `recurring` (left from a former Pro install) → paid one-time at the regular price + report; `close` → enrollment period ending at the migration date, so existing students keep access and nobody new can enroll.
 - `_flow = sequential` → Tutor Pro content drip "unlock in sequence" when the add-on is active; otherwise free navigation + report.
+- `featured` term in `course_visibility` → `_tutor_is_featured = 1`.
 - Under WooCommerce monetization, `_wc_product_id` becomes `_tutor_course_product_id` and the product gets `_tutor_product = yes`; no product is created when one exists.
 
 ### D6. Lessons
 Video by `_video_source`: `self-hosted` → `html5` with `source_video_id` = attachment ID; `youtube`, `vimeo` → same; `external` → `external_url`; `embed-video` → `embedded`; `bunny-net` → Tutor's `bunnynet` source when the Tutor Bunny.net integration is active, otherwise no video + report; `live-stream` and Google Meet lessons → no video + report. `_video_playback_time` → runtime. `_video` is written only when a source URL exists. `_enable_preview` → `_is_preview`. `_download_materials`, `_pdf` and uploaded audio attachment IDs → `_tutor_attachments`. `[h5p id=…]` shortcodes stay in the content (they render while the H5P plugin is active; Masteriyo's H5P results are not migrated). SCORM lessons (`_scorm_package`) keep their text and are reported.
 
+Content clean-up (course, lesson and quiz content, after video and attachments are extracted): remove `<!-- wp:masteriyo/... -->` blocks and shortcodes whose tag starts with `masteriyo_` with `strip_shortcodes()` limited to those tags; keep `[h5p]` and every other plugin's markup; report each post and the removed tags.
+
 ### D7. Learner data
 - Enrollments: pending query on `masteriyo_user_items` rows of type `user_course` whose course is migrated and whose `user_id` is numeric. `date_start` (UTC) → `post_date_gmt`, site time → `post_date`; `active` → `completed`, `inactive` → `cancelled`; a `date_end` in the past → `cancelled` and reported as expired. `_is_tutor_student` = Unix time of the earliest enrollment. Users with only the `masteriyo_student` role and no enrollment get `_is_tutor_student` with their registration time.
+- Each enrollment gets `_tutor_enrolled_by` (the Sensei flow's meta): `order` when `_order_id` is set, otherwise `admin` when `_source` says an administrator enrolled the user, else `self`. The orders step writes `EnrollmentModel::ENROLLMENT_ORDER_ID_META` (`_tutor_enrolled_by_order_id`) with the Tutor order ID.
 - Enrollment `_order_id` is kept in the map so the orders step links the Tutor enrollment to the Tutor order. `_group_id` enrollments migrate like any other; the group is reported.
 - Progress: completed `lesson` rows → `_tutor_completed_lesson_id_{id}` = completion Unix time; a completed `course_progress` row → `course_completed` comment dated `completed_at` in site time. `quiz` activity rows are not written (Tutor derives quiz completion from attempts); `resume_time`/`watched_full` are dropped.
 - Attempts: `attempt_ended` and `attempt_pending` rows only. Answers are read in both formats; for each question of the quiz the student's `answered` text is matched to the mapped Tutor answers (sortable and matching by order/pairs, choice types by name). Missing questions get an incorrect row with 0 points. Unreviewed text answers → `is_correct = NULL`, attempt status `review_required`; reviewed ones keep `points`; `note` → `attempt_info['question_feedback']` keyed by the Tutor attempt answer ID. Totals, earned marks and times come from the attempt row; old-format attempts are re-graded from the stored answer text. Pass/fail = earned marks against the quiz's pass mark.
@@ -102,6 +108,7 @@ Orders only under Tutor native monetization; under WooCommerce monetization the 
 - Items: course lines only; prices from `SalesData\WooToNative\Helper::get_order_item_prices()` with the course's current regular price (never below the paid price), the line subtotal and the line total, so the sale discount matches the native checkout. `_discount_total` → discount; `_tax_total` → tax. Coupon lines (Pro) are counted in the report and not applied.
 - Refunds: status `refunded` → `refund_amount` = total, `net_payment` = 0.
 - Currency: if `_currency` differs from the base currency, use `_conversion_total` when present, else skip and report.
+- Payment method through `Orders/PaymentMethodMapper` (as in Sensei): `paypal`, `stripe`, `mollie`, `lemon-squeezy` → their names, `offline` → Tutor's `manual`; unknown → `_payment_method_title`, else the key in title case.
 - Billing, payment method, transaction ID, order notes and a source note as `history`, and `_tlmt_masteriyo_order_id` go into order meta. Paid/refunded orders link the buyer's enrollments; a missing enrollment is created only for a paid order.
 
 **Earnings are copied, not recalculated.** Each `mto-earning` becomes one `tutor_earnings` row with the mapped Tutor order ID and the Tutor order status (from the same status mapper), `course_price_grand_total` ← `_grand_total_amount`, `course_price_total` ← `_total_amount`, instructor/admin amounts and rates, `commission_type`, `deduct_fees_*`, `process_by = 'Tutor'`, `created_at` ← the earning's date. Insertion goes through one small writer (`Earnings/EarningCopier`) that checks the map first. This is an explicit exception to rule §6 ("never insert `tutor_earnings` rows by hand"), because Tutor's `prepare_order_earnings()` recalculates with Tutor's current commission rate and would change every instructor's balance and conflict with withdrawals already paid. Consequences, accepted:
@@ -111,12 +118,18 @@ Orders only under Tutor native monetization; under WooCommerce monetization the 
 
 **Withdrawals.** Each `mto-withdraw` → one `tutor_withdraws` row: `user_id`, `amount` ← `_withdraw_amount`, `status` (same three values), `created_at`/`updated_at` from the post dates, `method_data` serialized in Tutor's format (`withdraw_method_key`, `withdraw_method_name`, fields with `value`/`label`). Method mapped by name: PayPal → `paypal_withdraw` (email), bank → `bank_transfer_withdraw` (account fields), e-check → `echeck_withdraw`; unknown → key `masteriyo_{slug}` with only the name. Every value passes `sanitize_text_field()` (an existing row on the test site holds a file path in a PayPal email field). `_withdraw_method_preference` → the instructor's saved Tutor withdrawal method when it maps. `_rejection_detail` goes to the report. Withdrawals run after earnings so Tutor's balance (completed earnings − non-rejected withdrawals) equals Masteriyo's.
 
+### D9a. Users: profiles, billing, managers
+Runs with instructor conversion (instructors) and the enrollments step (students):
+- `_profile_image_id` → `_tutor_profile_photo`; `_public_profile_biographical_info` → `_tutor_profile_bio`; `_public_profile_facebook_url` → `_tutor_profile_facebook`; `_public_profile_website_url` → `_tutor_profile_website`. Written only when the Tutor meta is empty; URLs through `esc_url_raw()`, text through `sanitize_textarea_field()`.
+- `_billing_*` → one `tutor_customers` row per user (first/last name, email, phone, `billing_zip_code` ← postcode, city, state, country; company has no column), reusing the WooCommerce → native `Customers` code and skipping users who already have a row. Runs in the orders step for every user with billing meta, buyer or not.
+- `masteriyo_manager` users are listed in the report; no role is added or removed.
+
 ### D9. Reviews and Q&A
 Reviews → `tutor_course_rating` comments with `tutor_rating` = `comment_karma`, title kept as comment meta, same status and date; replies counted and reported. Q&A → `tutor_q_and_a` comments on the course with the same parents, authors and dates.
 
 ### D10. Plumbing
 - Orchestrator `classes/MasteriyoToTutorMigration.php`, AJAX `masteriyo_migrate_all_data_to_tutor` with `migrate_type` = `courses` / `enrollments` / `orders` (orders, then earnings, then withdrawals) / `reviews` (reviews, Q&A, wishlists), each returning `{has_more, migrated, total, remaining, batch_size}` and filters `tlmt_masteriyo_{step}_migration_batch_size`.
-- Modules under `inc/MasteriyoMigration/` (`CourseMeta`, `LessonMeta`, `CourseTaxonomies`, `Quizzes/QuizMigrator`, `Quizzes/QuestionMigrator`, `Product/NativePricing`, `Product/WCProduct`, `Enrollments`, `StudentProgress`, `QuizAttempts`, `Orders/OrderMigrator`, `Orders/StatusMapper`, `Earnings/EarningCopier`, `Earnings/WithdrawMigrator`, `Reviews`, `QuestionsAnswers`, `Announcements`, `Wishlists`), `MigrationTypes::MASTERIYO_TO_TUTOR = 'masteriyo_to_tutor'`, factory entries, and the shared `MigrationMap` class for D2.
+- Modules under `inc/MasteriyoMigration/` (`CourseMeta`, `LessonMeta`, `CourseTaxonomies`, `Quizzes/QuizMigrator`, `Quizzes/QuestionMigrator`, `Product/NativePricing`, `Product/WCProduct`, `Enrollments`, `StudentProgress`, `QuizAttempts`, `Orders/OrderMigrator`, `Orders/StatusMapper`, `Orders/PaymentMethodMapper`, `Earnings/EarningCopier`, `Earnings/WithdrawMigrator`, `UserProfiles`, `ContentCleaner`, `Reviews`, `QuestionsAnswers`, `Announcements`, `Wishlists`), `MigrationTypes::MASTERIYO_TO_TUTOR = 'masteriyo_to_tutor'`, factory entries, and the shared `MigrationMap` class for D2.
 - Loaded only when `MASTERIYO_VERSION` is defined or `learning-management-system/lms.php` is active. History handler checks `migration_vendor === 'masteriyo'`. `wp_login` converts `masteriyo_instructor` users once history exists.
 
 ## Risks / Trade-offs

@@ -14,22 +14,22 @@ A new Masteriyo → Tutor migration on the plugin's Tools page, loaded only when
 
 What it migrates, based on Masteriyo's real storage:
 
-- **Courses** (`mto-course`): status, author, content, thumbnail, `course_cat` → Tutor categories, `course_tag` → tags, difficulty → Tutor level, duration, highlights → benefits, intro video, enrollment limit, enrollment expiration, enrollment open/close dates, access mode (open, need registration, one-time paid, closed) and prices. Sequential course flow becomes Tutor Pro content drip when available.
+- **Courses** (`mto-course`): status, author, content, thumbnail, featured flag, `course_cat` → Tutor categories, `course_tag` → tags, difficulty → Tutor level, duration, highlights → benefits, intro video, enrollment limit, enrollment expiration, enrollment open/close dates, access mode (open, need registration, one-time paid, closed) and prices. Sequential course flow becomes Tutor Pro content drip when available.
 - **Curriculum**: `mto-section` → Tutor topics; `mto-lesson` and `mto-quiz` items inside each section keep their mixed order.
-- **Lessons**: content, video by source (self-hosted, YouTube, Vimeo, external, embed, Bunny.net when Tutor's Bunny.net integration is active), playback time, preview flag, download materials and PDF → Tutor attachments, audio file → attachment, H5P shortcodes kept in content.
+- **Lessons**: content, video by source (self-hosted, YouTube, Vimeo, external, embed, Bunny.net when Tutor's Bunny.net integration is active), playback time, preview flag, download materials and PDF → Tutor attachments, audio file → attachment, H5P shortcodes kept in content. Masteriyo's own blocks and shortcodes are removed from content and reported.
 - **Quizzes and questions**: pass mark (points or percentage), time limit, attempts, randomization, reveal mode. The six free question types (true-false, single-choice, multiple-choice, sortable, text matching, text-answer) map to Tutor types; questions shared by several quizzes through the question bank are copied into each quiz.
-- **Instructors and students**: `masteriyo_instructor` users (and course authors) become Tutor instructors with their approval state; `masteriyo_student` users become Tutor students.
-- **Enrollments** (`masteriyo_user_items`) with real dates, expiry, active/inactive state and the order they came from.
+- **Instructors and students**: `masteriyo_instructor` users (and course authors) become Tutor instructors with their approval state; `masteriyo_student` users become Tutor students. Profile picture, bio, Facebook and website URL go to the Tutor profile; billing details become Tutor customer records.
+- **Enrollments** (`masteriyo_user_items`) with real dates, expiry, active/inactive state, how they were made, and the order they came from.
 - **Progress** (`masteriyo_user_activities`): lesson completion and course completion with their dates.
 - **Quiz attempts** (`masteriyo_quiz_attempts`): every submitted attempt, including retakes, with its per-question answers, points, manual review state and instructor notes.
-- **Orders** (`mto-order` + `masteriyo_order_items`): under Tutor native monetization they become Tutor orders with status, real dates, prices, sale discount, tax, full refunds, billing, payment method, transaction ID and order notes. Masteriyo courses sold through WooCommerce keep their WooCommerce product and orders.
+- **Orders** (`mto-order` + `masteriyo_order_items`): under Tutor native monetization they become Tutor orders with status, real dates, prices, sale discount, tax, full refunds, billing, payment method (mapped to readable names), transaction ID and order notes. Masteriyo courses sold through WooCommerce keep their WooCommerce product and orders.
 - **Earnings** (`mto-earning`, revenue-sharing add-on): copied as Masteriyo recorded them, so every instructor's balance stays the same.
 - **Withdrawals** (`mto-withdraw`, revenue-sharing add-on): pending, approved and rejected requests with amount, date and method, plus each instructor's saved payout method.
 - **Reviews** (`mto_course_review`, rating in `comment_karma`) and **course Q&A** (`mto_course_qa`, threaded).
 - **Announcements** (`mto-course-announcement` add-on) → Tutor announcements.
 - **Wishlists** (`mto-wishlist-item` add-on) → Tutor wishlist.
 
-Not migrated, and reported when found: image-to-image matching questions, group courses (members' own enrollments still migrate), SCORM packages, Google Meet and live-stream lessons, lesson/quiz reviews, replies to course reviews, guest enrollments and progress, video resume positions, the quiz grading policy, cohort mode and course start/end dates, certificate templates, Masteriyo's earnings maturity period and withdrawal rejection reasons, display and integration settings, notifications, carts, sessions and webhooks, and every Masteriyo Pro feature listed above.
+Not migrated, and reported when found: image-to-image matching questions, group courses (members' own enrollments still migrate), SCORM packages, Google Meet and live-stream lessons, lesson/quiz reviews, replies to course reviews, guest enrollments and progress, the Masteriyo manager role, video resume positions, the quiz grading policy, cohort mode and course start/end dates, certificate templates, Masteriyo's earnings maturity period and withdrawal rejection reasons, display and integration settings, notifications, carts, sessions and webhooks, and every Masteriyo Pro feature listed above.
 
 ## Capabilities
 

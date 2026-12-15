@@ -21,6 +21,13 @@ When Tutor uses native monetization, each Masteriyo order containing at least on
 - **WHEN** Tutor uses WooCommerce monetization and the site has Masteriyo native orders
 - **THEN** the orders step migrates no orders and tells the user to switch Tutor to native monetization to migrate them, while enrollments stay migrated
 
+### Requirement: Payment methods use Tutor's names
+Each Masteriyo payment method key SHALL be mapped to a readable payment method name on the Tutor order (`paypal` → PayPal, `stripe` → Stripe, `mollie` → Mollie, `lemon-squeezy` → Lemon Squeezy, `offline` → Tutor's manual payment), the same way the Sensei migration maps WooCommerce methods. An unknown key SHALL use Masteriyo's stored method title, or the key in title case when there is none.
+
+#### Scenario: Offline payment
+- **WHEN** a Masteriyo order was paid with the offline method
+- **THEN** the Tutor order shows a manual payment, not the raw key `offline`
+
 ### Requirement: Order status maps to Tutor order and payment status
 Every Masteriyo order status SHALL map to a Tutor order status and payment status: completed and processing to completed and paid; pending to incomplete and unpaid; on-hold to incomplete and pending; cancelled to cancelled and unpaid; failed to cancelled and failed; refunded to cancelled and refunded.
 
@@ -113,3 +120,10 @@ Each Masteriyo course question SHALL become a Tutor Q&A question on the same cou
 #### Scenario: Question with two answers
 - **WHEN** a student asked a question and the instructor and another student replied
 - **THEN** the Tutor course Q&A shows the question with both replies in their original order
+
+### Requirement: Buyers' billing details carry over
+Each user with Masteriyo billing details SHALL have one Tutor customer record with the same name, email, phone, address, city, state, postcode and country, so Tutor's checkout fills them in. An existing Tutor customer record SHALL NOT be overwritten.
+
+#### Scenario: Returning buyer
+- **WHEN** a student with Masteriyo billing details opens Tutor's checkout for a new course after the migration
+- **THEN** the billing form is filled with the student's Masteriyo billing details

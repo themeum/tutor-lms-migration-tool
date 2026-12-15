@@ -17,6 +17,13 @@ Each Masteriyo course SHALL become a Tutor course with the same post ID, title, 
 - **WHEN** a Masteriyo course has no sections or items
 - **THEN** it becomes a Tutor course with an empty curriculum and is reported as migrated
 
+### Requirement: Featured courses stay featured
+A course with Masteriyo's `featured` visibility term SHALL be a featured Tutor course.
+
+#### Scenario: Featured course
+- **WHEN** a course is marked featured in Masteriyo
+- **THEN** the Tutor course is featured and appears in Tutor's featured course list
+
 ### Requirement: Course settings carry over
 Course settings SHALL map to their Tutor equivalents: duration in minutes to hours and minutes, highlights to benefits, featured video by source to the course intro video, enrollment limit to maximum students, enrollment expiration to enrollment expiry in days, enrollment open and close dates to Tutor's enrollment period, and the difficulty term to the Tutor course level.
 
@@ -73,7 +80,11 @@ A course whose Masteriyo flow is sequential SHALL have Tutor Pro's content drip 
 - **THEN** every lesson of the Tutor course can be opened in any order and the report names the course
 
 ### Requirement: Sections become topics in order
-Each Masteriyo section SHALL become one Tutor topic of the same course, with the section's title, description and order. Lessons and quizzes SHALL be placed in the topic of their section, keeping their mixed order.
+Each Masteriyo section SHALL become one Tutor topic of the same course, with the section's title, description and order. Lessons and quizzes SHALL be placed in the topic of their section, keeping their mixed order, and each lesson SHALL record its course the way Tutor looks it up (`_tutor_course_id_for_lesson`).
+
+#### Scenario: Lesson opened from outside the course page
+- **WHEN** a student opens a migrated lesson by its own URL
+- **THEN** Tutor shows it inside its course, with the course's curriculum and enrollment check
 
 #### Scenario: Section with lessons and a quiz
 - **WHEN** a section holds lesson A, lesson B and then a quiz
@@ -155,3 +166,24 @@ Masteriyo course announcements SHALL become Tutor announcements on the same cour
 #### Scenario: Announcement on a migrated course
 - **WHEN** a course has two announcements
 - **THEN** the Tutor course shows the same two announcements with their original dates
+
+### Requirement: Masteriyo markup is removed from content
+Masteriyo blocks (such as `masteriyo/login-link`) and Masteriyo shortcodes (such as `[masteriyo_courses]`) in course, lesson and quiz content SHALL be removed after anything they carry has been migrated, and each removal SHALL be reported with the post. H5P shortcodes and other plugins' markup SHALL be kept.
+
+#### Scenario: Lesson with a Masteriyo shortcode
+- **WHEN** a lesson's content contains `[masteriyo_courses]` between two paragraphs
+- **THEN** the Tutor lesson shows both paragraphs without the shortcode text, and the report names the lesson and the removed shortcode
+
+### Requirement: Instructor profiles carry over
+A migrated instructor's Masteriyo profile picture, biography, Facebook URL and website URL SHALL become their Tutor profile photo, bio, Facebook and website fields, without overwriting a Tutor value that is already set.
+
+#### Scenario: Instructor with a profile picture and bio
+- **WHEN** an instructor has a Masteriyo profile picture and biography
+- **THEN** the instructor's Tutor profile page shows the same picture and biography
+
+### Requirement: Masteriyo managers are reported
+Users with the `masteriyo_manager` role SHALL keep their WordPress account and other roles, and SHALL be listed in the report, because Tutor has no manager role.
+
+#### Scenario: Manager account
+- **WHEN** a user has only the Masteriyo manager role
+- **THEN** the user is not given a Tutor role and the report lists the user as a Masteriyo manager

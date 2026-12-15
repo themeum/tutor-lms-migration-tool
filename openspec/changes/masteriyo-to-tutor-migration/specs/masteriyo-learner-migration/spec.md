@@ -14,7 +14,7 @@ Every user with a Masteriyo enrollment, and every user with the Masteriyo studen
 - **THEN** the user is a Tutor student whose student date is 2025-03-01
 
 ### Requirement: Enrollments keep their date and state
-Each Masteriyo enrollment of a registered user in a migrated course SHALL become one Tutor enrollment with the original start date (stored in UTC by Masteriyo, shown in site time by Tutor). An active enrollment SHALL be completed in Tutor; an inactive one SHALL be cancelled. An enrollment that came from an order SHALL be linked to that order once the order is migrated. An enrollment made through a group course SHALL migrate as the member's own enrollment, and the group itself SHALL be reported.
+Each Masteriyo enrollment of a registered user in a migrated course SHALL become one Tutor enrollment with the original start date (stored in UTC by Masteriyo, shown in site time by Tutor). An active enrollment SHALL be completed in Tutor; an inactive one SHALL be cancelled. An enrollment made through a group course SHALL migrate as the member's own enrollment, and the group itself SHALL be reported.
 
 #### Scenario: Active enrollment
 - **WHEN** a student's Masteriyo enrollment is active and started 2025-04-02 10:00 UTC on a site in UTC+6
@@ -27,6 +27,13 @@ Each Masteriyo enrollment of a registered user in a migrated course SHALL become
 #### Scenario: Guest record
 - **WHEN** an enrollment or progress row belongs to a guest session key instead of a user ID
 - **THEN** no Tutor record is created and the report counts the skipped guest rows
+
+### Requirement: Enrollments record how they were made
+Each Tutor enrollment SHALL record how it was made (by order, by an administrator or by the student), and an enrollment that came from an order SHALL be linked to that Tutor order once the order is migrated.
+
+#### Scenario: Enrollment from a purchase
+- **WHEN** a student's Masteriyo enrollment came from order 512
+- **THEN** after the orders step the Tutor enrollment is linked to the Tutor order migrated from order 512
 
 ### Requirement: Expired access stays expired
 An enrollment whose Masteriyo end date has passed SHALL NOT give the student access in Tutor, and an end date in the future SHALL be kept as the Tutor enrollment expiry where Tutor supports it.
@@ -92,3 +99,10 @@ Each Masteriyo wishlist item of a registered user on a migrated course SHALL be 
 #### Scenario: Course in a student's wishlist
 - **WHEN** a student added two migrated courses to their Masteriyo wishlist
 - **THEN** both courses are in the student's Tutor wishlist, and a second run adds no duplicates
+
+### Requirement: Student profiles carry over
+A migrated student's Masteriyo profile picture and biography SHALL become their Tutor profile photo and bio, without overwriting a Tutor value that is already set.
+
+#### Scenario: Student with a profile picture
+- **WHEN** a student has a Masteriyo profile picture
+- **THEN** the student's Tutor dashboard shows the same picture
