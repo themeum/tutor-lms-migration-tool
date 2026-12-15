@@ -19,6 +19,9 @@ use Themeum\TutorLMSMigrationTool\LDMigration\PostMeta\LessonMeta;
 use Themeum\TutorLMSMigrationTool\LDMigration\PostMeta\QuizMeta;
 use Themeum\TutorLMSMigrationTool\LIFMigration\CourseMeta as LifCourseMeta;
 use Themeum\TutorLMSMigrationTool\LIFMigration\LessonMeta as LifLessonMeta;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\CourseMeta as MasteriyoCourseMeta;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\LessonMeta as MasteriyoLessonMeta;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Quizzes\QuizMeta as MasteriyoQuizMeta;
 use Themeum\TutorLMSMigrationTool\MigrationTypes;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\CourseMeta as SenseiCourseMeta;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\LessonMeta as SenseiLessonMeta;
@@ -75,6 +78,18 @@ abstract class PostMetaFactory {
 						return new SenseiLessonMeta();
 					case ContentTypes::QUIZ_META:
 						return new SenseiQuizMeta();
+					default:
+						break;
+				}
+				break;
+			case MigrationTypes::MASTERIYO_TO_TUTOR:
+				switch ( $meta_type ) {
+					case ContentTypes::COURSE_META:
+						return new MasteriyoCourseMeta();
+					case ContentTypes::LESSON_META:
+						return new MasteriyoLessonMeta();
+					case ContentTypes::QUIZ_META:
+						return new MasteriyoQuizMeta();
 					default:
 						break;
 				}

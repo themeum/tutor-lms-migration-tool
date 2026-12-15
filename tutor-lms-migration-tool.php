@@ -159,4 +159,19 @@ if ( is_plugin_active( 'tutor/tutor.php' ) ) {
 			2
 		);
 	}
+
+	// Migrate Masteriyo instructors to Tutor instructors.
+	if ( count( $utils->fetch_history( 'masteriyo' ) ) ) {
+		add_action(
+			'wp_login',
+			function ( $user_login, $user ) {
+				if ( in_array( \Themeum\TutorLMSMigrationTool\MasteriyoMigration\Users::INSTRUCTOR_ROLE, (array) $user->roles, true ) ) {
+					$status = \Themeum\TutorLMSMigrationTool\MasteriyoMigration\Users::instructor_status( $user );
+					\Themeum\TutorLMSMigrationTool\MasteriyoMigration\Users::make_instructor( (int) $user->ID, '' === $status ? 'approved' : $status );
+				}
+			},
+			10,
+			2
+		);
+	}
 }

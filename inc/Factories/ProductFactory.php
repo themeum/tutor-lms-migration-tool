@@ -16,6 +16,8 @@ use Themeum\TutorLMSMigrationTool\LDMigration\Product\EDDProduct as LD_EDD_Produ
 use Themeum\TutorLMSMigrationTool\LDMigration\Product\TutorProduct as LD_Tutor_Product;
 use Themeum\TutorLMSMigrationTool\LDMigration\Product\WCProduct as LD_WC_Product;
 use Themeum\TutorLMSMigrationTool\LIFMigration\Product\NativePricing as LIF_Tutor_Product;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Product\NativePricing as MasteriyoNativePricing;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Product\WCProduct as MasteriyoWCProduct;
 use Themeum\TutorLMSMigrationTool\MigrationTypes;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\Product\NativePricing as SenseiNativePricing;
 use Themeum\TutorLMSMigrationTool\SenseiMigration\Product\WCProduct as SenseiWCProduct;
@@ -61,6 +63,11 @@ abstract class ProductFactory {
 					return new SenseiNativePricing();
 				}
 				return new SenseiWCProduct();
+			case MigrationTypes::MASTERIYO_TO_TUTOR:
+				if ( 'wc' === $monetization_type && tutor_utils()->has_wc() ) {
+					return new MasteriyoWCProduct();
+				}
+				return new MasteriyoNativePricing();
 			default:
 				break;
 		}
