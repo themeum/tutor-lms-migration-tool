@@ -5,7 +5,7 @@
 - [x] 1.1 Add `MigrationTypes::MASTERIYO_TO_TUTOR`, the `inc/MasteriyoMigration/` namespace skeleton and factory entries; verify `composer dump-autoload` succeeds and `tlmt_get_meta_obj()` / `ProductFactory::create()` return Masteriyo objects for the new type.
 - [x] 1.2 Add the shared `MigrationMap` class and `{prefix}tlmt_migration_map` table (created on demand with `dbDelta`, unique source key); verify with a WP-CLI script that insert, lookup, `NOT EXISTS` pending queries and clearing `failed` rows work, and that a second create call is a no-op.
 - [x] 1.3 Add `classes/MasteriyoToTutorMigration.php`, load it only when Masteriyo is active, register `masteriyo_migrate_all_data_to_tutor` (nonce + course access + sanitized `migrate_type`) and a history handler that ignores other vendors; verify the Tools entry appears only with Masteriyo active, a bad nonce is refused, and one run writes one history row.
-- [ ] 1.4 Add `views/migration_masteriyo.php` and admin JS for the four steps in order with batching and per-step error reporting, plus the live progress and reset-counter endpoints the Sensei screen uses; verify in the browser that each step calls the next only when `has_more` is false and that errors from `ErrorHandler` are listed.
+- [x] 1.4 Add `views/migration_masteriyo.php` and admin JS for the four steps in order with batching and per-step error reporting, plus the live progress and reset-counter endpoints the Sensei screen uses; verify in the browser that each step calls the next only when `has_more` is false and that errors from `ErrorHandler` are listed. (Browser run on the seed: the four steps ran in order to the end and the report was listed. No record failed, so the error list was not seen in the browser; failures are covered by the WP-CLI tests.)
 - [x] 1.5 Write the WP-CLI seed and cleanup scripts for Masteriyo test data (through Masteriyo's models/REST so encodings are real), covering the cases in design.md Migration Plan; verify cleanup leaves no seeded rows.
 
 ## 2. Course content
@@ -19,7 +19,7 @@
 - [x] 2.7 Lessons: video by source (including Bunny.net with and without Tutor's integration), playback time, text lessons without `_video`, preview, attachments from download materials/PDF/audio, H5P shortcodes kept, report for live-stream, Google Meet and SCORM lessons; verify a lesson of each kind in the course player.
 - [x] 2.8 Course walk: in-place conversion of sections, lessons, quizzes and finally the course, `_tutor_course_id_for_lesson` on every lesson, `ContentCleaner` removing Masteriyo blocks and shortcodes (keeping H5P) with a report entry; keeping status/author/dates/order; per-course `try/catch` with `failed` map rows and retry on the next run; verify a seeded broken course does not stop the batch, is retried, and that draft lessons stay draft.
 - [x] 2.9 Announcements: `mto-course-announcement` → `tutor_announcements` on the course; verify they appear on the course page with original dates.
-- [ ] 2.10 Run the courses step twice on the full seed and on this site's sample course; verify course count, topic/lesson/quiz/question counts and order match Masteriyo and that the second run changes nothing.
+- [ ] 2.10 Run the courses step twice on the full seed and on this site's sample course; verify course count, topic/lesson/quiz/question counts and order match Masteriyo and that the second run changes nothing. (Done on the seed, in test-courses and test-full. Not run on the site's own sample course, because the migration converts it in place and it could not be restored afterwards.)
 
 ## 3. Learner data
 
@@ -47,7 +47,7 @@ Group 4 is checked in the database and through Tutor's own models (`OrderModel::
 - [x] 5.1 Full run of all four steps on the seed, twice, with Tutor native monetization and again with WooCommerce monetization; verify the step report lists every unsupported item and that Masteriyo's tables, orders and comments hold the same rows before and after.
 - [x] 5.2 Seed leftover Masteriyo Pro data (a coupon, a recurring course, a fill-in-the-blanks question, an `mto-order-refund`) and verify it is counted in the report and never migrated.
 - [x] 5.3 phpcs on all new and changed files with `phpcs.xml.dist`; verify no new errors.
-- [ ] 5.4 Update `readme.txt` (supported LMS list, changelog), `CLAUDE.md` (Masteriyo flow and gotchas) and `.claude/rules/data-migration.md` (comparison table, plus the §6 exception allowing earnings to be copied from a source that records its own commission split, per design D8); verify the documented WP-CLI test commands run as written.
+- [x] 5.4 Update `readme.txt` (supported LMS list, changelog), `CLAUDE.md` (Masteriyo flow and gotchas) and `.claude/rules/data-migration.md` (comparison table, plus the §6 exception allowing earnings to be copied from a source that records its own commission split, per design D8); verify the documented WP-CLI test commands run as written.
 
 ## Workflow follow-up
 

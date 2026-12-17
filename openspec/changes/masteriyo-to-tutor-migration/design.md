@@ -20,14 +20,14 @@ Analyzed: Masteriyo 3.5.2 (free) on the local site, plus Masteriyo's own Tutor �
 | Enrollment | `masteriyo_user_items` (`item_type = user_course`, `status` `active`/`inactive`, `date_start`, `date_end` in UTC) + itemmeta `_order_id`, `_price`, `_price_type`, `_group_id`, `_source`, `_revoked_by` | `user_id` is `CHAR(32)`: guest session keys possible |
 | Progress | `masteriyo_user_activities`: `course_progress` row per user and course (`started`/`progress`/`completed`, `completed_at`); `lesson`/`quiz` rows with `parent_id` = that progress row; activity meta `resume_time`, `watched_full` (video position) | Dates in UTC. Course retake deletes the user's earlier activities and attempts, so only the latest run exists |
 | Quiz attempt | `masteriyo_quiz_attempts`: totals, `earned_marks`, `attempt_status` (`attempt_started`/`attempt_pending`/`attempt_ended`), times; `answers` serialized `[question_id => answered]` (old) or `[question_id => {answered, correct, points, is_reviewed, note}]` (new) | |
-| Order | `mto-order` post (status `pending`, `processing`, `on-hold`, `completed`, `cancelled`, `refunded`, `failed`, no prefix) + meta `_total`, `_discount_total`, `_tax_total`, `_currency`, `_conversion_total`, `_base_currency`, `_customer_id`, `_payment_method(_title)`, `_transaction_id`, `_date_paid`, `_billing_*`; items in `masteriyo_order_items` (`course`, `tax`, `fee`; `coupon` lines only with Pro) with itemmeta `course_id`, `quantity`, `subtotal`, `total`; notes as order comments | Regular price is not stored on the order. Free refunds are whole-order (status `refunded`, e.g. PayPal IPN); `mto-order-refund` partial refunds are Pro |
+| Order | `mto-order` post (status `pending`, `on-hold`, `completed`, `cancelled`, `refunded`, `failed`, no prefix; no `processing` in this version) + meta `_total`, `_discount_total`, `_tax_total`, `_currency`, `_conversion_total`, `_base_currency`, `_customer_id`, `_payment_method(_title)`, `_transaction_id`, `_date_paid`, `_billing_*`; items in `masteriyo_order_items` (`course`, `tax`, `fee`; `coupon` lines only with Pro) with itemmeta `course_id`, `quantity`, `subtotal`, `total`; notes as order comments | Regular price is not stored on the order. Free refunds are whole-order (status `refunded`, e.g. PayPal IPN); `mto-order-refund` partial refunds are Pro |
 | Earning | `mto-earning` post (revenue-sharing add-on), status = order status, meta `_user_id` (course author), `_course_id`, `_order_id`, `_grand_total_amount`, `_total_amount`, `_instructor_rate/_amount`, `_admin_rate/_amount`, `_commission_type`, `_deductible_fee_name/_type/_amount` | Created on `masteriyo_new_order` for the **first** course item only; status follows `masteriyo_order_status_changed` |
 | Withdrawal | `mto-withdraw` post (status `pending`/`approved`/`rejected`), meta `_withdraw_amount`, `_withdraw_method` (free-form), `_rejection_detail`; user meta `_withdraw_method_preference` | Add-on setting `withdraw.maturity_period` (default 7 days) has no Tutor equivalent |
 | Wishlist | `mto-wishlist-item` post (add-on), `post_author` = user, `post_parent` = course | |
 | Group | `mto-group` post (add-on), meta `_emails`, `_group_seats`, `_group_tier_id`; course meta `_group_courses_group_price`; user meta `masteriyo_group_ids` | Seat-based team purchase of one course; no Tutor equivalent |
 | Review | comment `mto_course_review`, rating in `comment_karma`, title in `_title` meta, replies via `comment_parent` | |
 | Q&A | comment `mto_course_qa`, threads via `comment_parent` | |
-| Announcement | `mto-course-announcement` post (add-on) | |
+| Announcement | `mto-announcement` post (add-on) | |
 | Roles | `masteriyo_instructor` (user meta `_approved`, `_instructor_apply_status`), `masteriyo_student`, `masteriyo_manager` | Tutor has no manager role |
 | User profile | user meta `_profile_image_id`, `_public_profile_biographical_info`, `_public_profile_facebook_url`, `_public_profile_website_url`, `_public_profile_*` (phone, city, country…), `_billing_*` (first/last name, company, email, phone, city, postcode, country, state) | |
 | Content markup | block `masteriyo/login-link`; shortcodes from `includes/Shortcodes/` (`[masteriyo_courses]`, `[masteriyo_account]`, `[masteriyo_checkout]`…) | Render as raw text once Masteriyo is off |
@@ -121,16 +121,16 @@ Orders only under Tutor native monetization; under WooCommerce monetization the 
 ### D9a. Users: profiles, billing, managers
 Runs with instructor conversion (instructors) and the enrollments step (students):
 - `_profile_image_id` → `_tutor_profile_photo`; `_public_profile_biographical_info` → `_tutor_profile_bio`; `_public_profile_facebook_url` → `_tutor_profile_facebook`; `_public_profile_website_url` → `_tutor_profile_website`. Written only when the Tutor meta is empty; URLs through `esc_url_raw()`, text through `sanitize_textarea_field()`.
-- `_billing_*` → one `tutor_customers` row per user (first/last name, email, phone, `billing_zip_code` ← postcode, city, state, country; company has no column), reusing the WooCommerce → native `Customers` code and skipping users who already have a row. Runs in the orders step for every user with billing meta, buyer or not.
+- `_billing_*` → one `tutor_customers` row per user (first/last name, email, phone, `billing_zip_code` ← postcode, city, state, country; company has no column), written by the Masteriyo `Orders\Customers` class (the WooCommerce → native `Customers` code reads WooCommerce customers, so it is not reused) and skipping users who already have a row. Runs in the orders step for every user with billing meta, buyer or not.
 - `masteriyo_manager` users are listed in the report; no role is added or removed.
 
 ### D9. Reviews and Q&A
 Reviews → `tutor_course_rating` comments with `tutor_rating` = `comment_karma`, title kept as comment meta, same status and date; replies counted and reported. Q&A → `tutor_q_and_a` comments on the course with the same parents, authors and dates.
 
 ### D10. Plumbing
-- Orchestrator `classes/MasteriyoToTutorMigration.php`, AJAX `masteriyo_migrate_all_data_to_tutor` with `migrate_type` = `courses` / `enrollments` / `orders` (orders, then earnings, then withdrawals) / `reviews` (reviews, Q&A, wishlists), each returning `{has_more, migrated, total, remaining, batch_size}` and filters `tlmt_masteriyo_{step}_migration_batch_size`.
+- Orchestrator `classes/MasteriyoToTutorMigration.php`, AJAX `masteriyo_migrate_all_data_to_tutor` with `migrate_type` = `courses` / `enrollments` / `orders` (orders, then earnings, then withdrawals) / `reviews` (reviews, Q&A; wishlists run at the end of the enrollments step), each returning `{has_more, migrated, total, remaining, batch_size}` and filters `tlmt_masteriyo_{step}_migration_batch_size`.
 - Modules under `inc/MasteriyoMigration/` (`CourseMeta`, `LessonMeta`, `CourseTaxonomies`, `Quizzes/QuizMigrator`, `Quizzes/QuestionMigrator`, `Product/NativePricing`, `Product/WCProduct`, `Enrollments`, `StudentProgress`, `QuizAttempts`, `Orders/OrderMigrator`, `Orders/StatusMapper`, `Orders/PaymentMethodMapper`, `Earnings/EarningCopier`, `Earnings/WithdrawMigrator`, `UserProfiles`, `ContentCleaner`, `Reviews`, `QuestionsAnswers`, `Announcements`, `Wishlists`), `MigrationTypes::MASTERIYO_TO_TUTOR = 'masteriyo_to_tutor'`, factory entries, and the shared `MigrationMap` class for D2.
-- Loaded only when `MASTERIYO_VERSION` is defined or `learning-management-system/lms.php` is active. History handler checks `migration_vendor === 'masteriyo'`. `wp_login` converts `masteriyo_instructor` users once history exists.
+- Loaded only when `MASTERIYO_VERSION` is defined or `learning-management-system/lms.php` is active. History is recorded through Masteriyo's own action `masteriyo_insert_tutor_migration_data` (the handler also checks `migration_vendor === 'masteriyo'`), because the LearnPress, LearnDash and LifterLMS handlers on the shared action write a row for any vendor. `wp_login` converts `masteriyo_instructor` users once history exists.
 
 ## Risks / Trade-offs
 
@@ -149,8 +149,19 @@ Reviews → `tutor_course_rating` comments with `tutor_rating` = `comment_karma`
 - Test on a copy of the site: seed Masteriyo data through Masteriyo's REST/models (courses with every free access mode, sale windows, sequential flow, every free question type, a bank question in two quizzes, enrollments active/inactive/expired and from a group, partial and full progress, attempts in both answer formats with retakes and a pending text answer, orders in every status with a sale, full refund and foreign currency, earnings with a non-default commission, withdrawals pending/approved/rejected with PayPal, bank and a custom method, reviews with a reply, Q&A threads, announcements, wishlists, guest rows), run every step twice, assert Tutor's UI and tables, and clean up. Repeat with a site time zone other than UTC and with Tutor native and WooCommerce monetization.
 - Rollback: Masteriyo's tables and orders are untouched; converted posts can be reverted by type using the map table (`course` rows list the IDs), and Tutor rows created by the migration are identified through the same map.
 
-## Open Questions
+## Open Questions (resolved during implementation)
 
-- Whether Tutor's enrollment period, set to end at the migration date, blocks new enrollment and keeps existing students' access in the installed Tutor version (closed courses depend on it).
-- The meta Tutor's Bunny.net integration expects for a lesson video, and the format of Masteriyo's `bunny-net` source URL.
-- The exact `_withdraw_method` and `_withdraw_method_preference` formats Masteriyo writes, and the user meta Tutor uses for an instructor's saved withdrawal method.
+- Closed courses: `_access_mode = close` maps to Tutor's `pause_enrollment`, which needs Tutor Pro's Enrollments add-on; without it the course stays open and the report says so.
+- Bunny.net lesson videos are not migrated; the report names the lesson and its video URL, and the lesson text is kept.
+- `_withdraw_method` and `_withdraw_method_preference` are arrays `{method: paypal|bank_transfer|e_check, paypal_email, physical_address, bank_name, account_name, account_number, iban, swift_code}`. Tutor's saved method is user meta `_tutor_withdraw_method_data`, `_tutor_withdraw_selected_method` and `_tutor_withdraw_method_data_{key}`.
+
+## Implementation notes
+
+Facts found while building and testing that differ from or add to the sections above:
+
+- Wishlists run at the end of the enrollments step, after the students exist.
+- Quiz and course `_duration` are minutes; instructor approval comes from the user's `user_status`; a `featured` course gets `_tutor_is_featured`.
+- `mto-earning` posts store site time in `post_date_gmt` (a Masteriyo bug): UTC is `get_gmt_from_date( post_date )`.
+- Refunded orders map to Tutor `cancelled` + `refunded`, as the sales spec says; Tutor's own full refund keeps the order status unless the enrollment is cancelled.
+- Masteriyo stores no tax rate: the Tutor rate is worked out from the price before tax.
+- Masteriyo's own side effects matter when seeding test data: a guest order takes over another student's enrollment on the same course, status-change hooks fire for any post with an order-like status, and the enrollment-expiry job revokes enrollments older than the course's duration in the background. Real sites can carry the results of these; the migration copies Masteriyo's data as it is.
