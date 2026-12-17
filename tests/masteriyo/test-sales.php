@@ -133,6 +133,8 @@ try {
 	tlmt_eq( 50.0, (float) $t->subtotal_price, 'discount order subtotal' );
 	tlmt_eq( 10.0, (float) $t->coupon_amount, 'order discount' );
 	tlmt_eq( 4.0, (float) $t->tax_amount, 'tax' );
+	tlmt_eq( 10.0, (float) $t->tax_rate, 'tax rate worked out from the price before tax' );
+	tlmt_check( ! tlmt_report_has( "Order #{$o['discount_tax']}: lines not migrated" ), 'coupon line not reported per order' );
 	tlmt_eq( 44.0, (float) $t->total_price, 'total with tax' );
 	tlmt_eq( (float) $t->pre_tax_price, (float) $t->subtotal_price - (float) $t->coupon_amount - (float) $t->discount_amount, 'subtotal − discounts = pre-tax price' );
 	tlmt_eq( 40.0, (float) ( $items( $t )[0]->discount_price ?? 0 ), 'item price after discount' );

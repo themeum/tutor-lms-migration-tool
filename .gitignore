@@ -42,3 +42,5 @@ vendor/
 yarn.lock
 .env
 launch.json
+# Local test admin credentials (tests/masteriyo/make-admin.php)
+tests/masteriyo/.test-admin

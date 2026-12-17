@@ -117,7 +117,7 @@ $child_cat  = wp_insert_term(
 $tag        = wp_insert_term( 'TLMT Seed Tag', 'course_tag', array( 'slug' => 'tlmt-seed-tag' ) );
 $beginner   = term_exists( 'beginner', 'course_difficulty' );
 if ( ! $beginner ) {
-	$beginner = wp_insert_term( 'Beginner', 'course_difficulty', array( 'slug' => 'beginner' ) );
+	$beginner        = wp_insert_term( 'Beginner', 'course_difficulty', array( 'slug' => 'beginner' ) );
 	$seed['terms'][] = array( (int) $beginner['term_id'], 'course_difficulty' );
 }
 $custom_level = wp_insert_term( 'TLMT Seed Pro Level', 'course_difficulty', array( 'slug' => 'tlmt-seed-pro-level' ) );
@@ -280,7 +280,16 @@ $pdf   = $make_attachment( 'notes.pdf', 'application/pdf' );
 $zip   = $make_attachment( 'files.zip', 'application/zip' );
 $audio = $make_attachment( 'talk.mp3', 'audio/mpeg' );
 
-$make_lesson( 'text_draft', $s1, $c1, 0, array( 'status' => 'draft', 'content' => '<p>Draft text</p>[masteriyo_related_courses]' ) );
+$make_lesson(
+	'text_draft',
+	$s1,
+	$c1,
+	0,
+	array(
+		'status'  => 'draft',
+		'content' => '<p>Draft text</p>[masteriyo_related_courses]',
+	)
+);
 $make_lesson(
 	'youtube',
 	$s1,
@@ -305,8 +314,26 @@ $make_lesson(
 		'pdf'                => $pdf,
 	)
 );
-$make_lesson( 'bunny', $s1, $c1, 3, array( 'video_source' => 'bunny-net', 'video_source_url' => 'https://iframe.mediadelivery.net/embed/1/abc' ) );
-$make_lesson( 'audio', $s1, $c1, 4, array( 'audio_source' => 'self-hosted', 'audio_source_files' => array( $audio ) ) );
+$make_lesson(
+	'bunny',
+	$s1,
+	$c1,
+	3,
+	array(
+		'video_source'     => 'bunny-net',
+		'video_source_url' => 'https://iframe.mediadelivery.net/embed/1/abc',
+	)
+);
+$make_lesson(
+	'audio',
+	$s1,
+	$c1,
+	4,
+	array(
+		'audio_source'       => 'self-hosted',
+		'audio_source_files' => array( $audio ),
+	)
+);
 
 $q1 = $make_quiz(
 	'all_types',
@@ -321,12 +348,106 @@ $q1 = $make_quiz(
 	)
 );
 
-$make_question( 'tf', $q1, $c1, 'true-false', array( array( 'name' => 'True', 'correct' => true ), array( 'name' => 'False', 'correct' => false ) ), 0, array( 'answer_explanation' => 'Because it is.', 'positive_feedback' => 'Well done', 'negative_feedback' => 'Try again' ) );
-$make_question( 'single', $q1, $c1, 'single-choice', array( array( 'name' => 'Red', 'correct' => false ), array( 'name' => 'Blue', 'correct' => true ), array( 'name' => 'Green', 'correct' => false ) ), 1, array( 'description' => 'Pick the sky colour' ) );
-$make_question( 'multi', $q1, $c1, 'multiple-choice', array( array( 'name' => 'A', 'correct' => true ), array( 'name' => 'B', 'correct' => false ), array( 'name' => 'C', 'correct' => true ), array( 'name' => 'D', 'correct' => false ) ), 2, array( 'points' => 2 ) );
+$make_question(
+	'tf',
+	$q1,
+	$c1,
+	'true-false',
+	array(
+		array(
+			'name'    => 'True',
+			'correct' => true,
+		),
+		array(
+			'name'    => 'False',
+			'correct' => false,
+		),
+	),
+	0,
+	array(
+		'answer_explanation' => 'Because it is.',
+		'positive_feedback'  => 'Well done',
+		'negative_feedback'  => 'Try again',
+	)
+);
+$make_question(
+	'single',
+	$q1,
+	$c1,
+	'single-choice',
+	array(
+		array(
+			'name'    => 'Red',
+			'correct' => false,
+		),
+		array(
+			'name'    => 'Blue',
+			'correct' => true,
+		),
+		array(
+			'name'    => 'Green',
+			'correct' => false,
+		),
+	),
+	1,
+	array( 'description' => 'Pick the sky colour' )
+);
+$make_question(
+	'multi',
+	$q1,
+	$c1,
+	'multiple-choice',
+	array(
+		array(
+			'name'    => 'A',
+			'correct' => true,
+		),
+		array(
+			'name'    => 'B',
+			'correct' => false,
+		),
+		array(
+			'name'    => 'C',
+			'correct' => true,
+		),
+		array(
+			'name'    => 'D',
+			'correct' => false,
+		),
+	),
+	2,
+	array( 'points' => 2 )
+);
 $make_question( 'sortable', $q1, $c1, 'sortable', array( array( 'name' => 'First' ), array( 'name' => 'Second' ), array( 'name' => 'Third' ) ), 3 );
-$make_question( 'matching', $q1, $c1, 'matching', array( array( 'prompt' => 'Cat', 'match' => 'Meow' ), array( 'prompt' => 'Dog', 'match' => 'Woof' ) ), 4 );
-$make_question( 'text', $q1, $c1, 'text-answer', array(), 5, array( 'points' => 2, 'required' => false ) );
+$make_question(
+	'matching',
+	$q1,
+	$c1,
+	'matching',
+	array(
+		array(
+			'prompt' => 'Cat',
+			'match'  => 'Meow',
+		),
+		array(
+			'prompt' => 'Dog',
+			'match'  => 'Woof',
+		),
+	),
+	4
+);
+$make_question(
+	'text',
+	$q1,
+	$c1,
+	'text-answer',
+	array(),
+	5,
+	array(
+		'points'   => 2,
+		'required' => false,
+	)
+);
 $make_question(
 	'image_matching',
 	$q1,
@@ -357,7 +478,16 @@ update_post_meta( $pro_q, '_type', 'fill-in-the-blanks' );
 update_post_meta( $pro_q, '_course_id', $c1 );
 $seed['questions']['fill_blanks'] = $tag_post( $pro_q );
 
-$make_lesson( 'embed', $s2, $c1, 0, array( 'video_source' => 'embed-video', 'video_source_url' => '<iframe src="https://player.example/1" onload="x()"></iframe>' ) );
+$make_lesson(
+	'embed',
+	$s2,
+	$c1,
+	0,
+	array(
+		'video_source'     => 'embed-video',
+		'video_source_url' => '<iframe src="https://player.example/1" onload="x()"></iframe>',
+	)
+);
 $q2 = $make_quiz(
 	'percent',
 	$s2,
@@ -372,14 +502,61 @@ $q2 = $make_quiz(
 		'questions_display_per_page' => 1,
 	)
 );
-$make_question( 'q2_single', $q2, $c1, 'single-choice', array( array( 'name' => 'Yes', 'correct' => true ), array( 'name' => 'No', 'correct' => false ) ), 0 );
+$make_question(
+	'q2_single',
+	$q2,
+	$c1,
+	'single-choice',
+	array(
+		array(
+			'name'    => 'Yes',
+			'correct' => true,
+		),
+		array(
+			'name'    => 'No',
+			'correct' => false,
+		),
+	),
+	0
+);
 
 // Question bank question shared by both quizzes through the relation table.
-$bank = $make_question( 'bank', 0, $c1, 'true-false', array( array( 'name' => 'True', 'correct' => false ), array( 'name' => 'False', 'correct' => true ) ), 0, array( 'name' => 'Bank question' ) );
+$bank = $make_question(
+	'bank',
+	0,
+	$c1,
+	'true-false',
+	array(
+		array(
+			'name'    => 'True',
+			'correct' => false,
+		),
+		array(
+			'name'    => 'False',
+			'correct' => true,
+		),
+	),
+	0,
+	array( 'name' => 'Bank question' )
+);
 update_post_meta( $bank, '_is_from_bank', '1' );
 $rel = $wpdb->prefix . 'masteriyo_quiz_question_rel';
-$wpdb->insert( $rel, array( 'quiz_id' => $q1, 'question_id' => $bank, 'menu_order' => 0 ) ); // Same order as tf (0): Masteriyo then sorts by ID, so after tf.
-$wpdb->insert( $rel, array( 'quiz_id' => $q2, 'question_id' => $bank, 'menu_order' => 5 ) );
+$wpdb->insert(
+	$rel,
+	array(
+		'quiz_id'     => $q1,
+		'question_id' => $bank,
+		'menu_order'  => 0,
+	)
+); // Same order as tf (0): Masteriyo then sorts by ID, so after tf.
+$wpdb->insert(
+	$rel,
+	array(
+		'quiz_id'     => $q2,
+		'question_id' => $bank,
+		'menu_order'  => 5,
+	)
+);
 
 // Google Meet session inside a section.
 $meet = wp_insert_post(
@@ -459,7 +636,7 @@ $make_course(
 );
 
 // ---------- Course 6: paid with an expired sale, and a lesson outside any section ----------
-$c6 = $make_course(
+$c6     = $make_course(
 	'expired_sale',
 	array(
 		'name'              => 'TLMT Seed Expired Sale Course',
@@ -483,9 +660,9 @@ update_post_meta( $orphan, '_course_id', $c6 );
 $seed['lessons']['orphan'] = $tag_post( $orphan );
 
 // ---------- Learner data ----------
-$items_table = $wpdb->prefix . 'masteriyo_user_items';
-$act_table   = $wpdb->prefix . 'masteriyo_user_activities';
-$att_table   = $wpdb->prefix . 'masteriyo_quiz_attempts';
+$items_table        = $wpdb->prefix . 'masteriyo_user_items';
+$act_table          = $wpdb->prefix . 'masteriyo_user_activities';
+$att_table          = $wpdb->prefix . 'masteriyo_quiz_attempts';
 $seed['user_items'] = array();
 $seed['attempts']   = array();
 
@@ -604,18 +781,30 @@ $full_answers = array(
 		array( 'name' => 'Third' ),
 	),
 	$Q['matching'] => array(
-		array( 'prompt' => 'Cat', 'match' => 'Meow' ),
-		array( 'prompt' => 'Dog', 'match' => 'Woof' ),
+		array(
+			'prompt' => 'Cat',
+			'match'  => 'Meow',
+		),
+		array(
+			'prompt' => 'Dog',
+			'match'  => 'Woof',
+		),
 	),
 	$Q['text']     => 'My essay',
 );
 $attempt( 'a_pending', $sa, $q1, $c1, $full_answers, 'attempt_pending', '2026-02-22 09:00:00', '2026-02-22 09:20:00' );
 
-$second               = $full_answers;
-$second[ $Q['multi'] ] = array( 'A', 'B' );
+$second                   = $full_answers;
+$second[ $Q['multi'] ]    = array( 'A', 'B' );
 $second[ $Q['matching'] ] = array(
-	array( 'prompt' => 'Cat', 'match' => 'Woof' ),
-	array( 'prompt' => 'Dog', 'match' => 'Meow' ),
+	array(
+		'prompt' => 'Cat',
+		'match'  => 'Woof',
+	),
+	array(
+		'prompt' => 'Dog',
+		'match'  => 'Meow',
+	),
 );
 unset( $second[ $Q['sortable'] ] );
 $attempt(
@@ -698,7 +887,7 @@ add_user_meta( $sa, '_tutor_course_wishlist', $seed['courses']['registration'] )
 update_option( 'tlmt_masteriyo_seed', $seed, false );
 
 // ---------- Sales ----------
-$buyer  = $make_user(
+$buyer          = $make_user(
 	'buyer',
 	'masteriyo_student',
 	array(
@@ -713,7 +902,7 @@ $buyer  = $make_user(
 		'_billing_country'    => 'US',
 	)
 );
-$buyer2 = $make_user( 'buyer2', 'masteriyo_student' );
+$buyer2         = $make_user( 'buyer2', 'masteriyo_student' );
 $seed['orders'] = array();
 
 $make_order = function ( $key, $customer, $lines, $status, $total, $args = array() ) use ( &$seed ) {
@@ -781,10 +970,10 @@ $make_order = function ( $key, $customer, $lines, $status, $total, $args = array
 	return $order->get_id();
 };
 
-$cp = $c1;                                  // 100, sale 80.
-$cc = $seed['courses']['closed'];           // 50.
-$cr = $seed['courses']['registration'];     // 30.
-$ce = $seed['courses']['expired_sale'];     // 40.
+$cp   = $c1;                                  // 100, sale 80.
+$cc   = $seed['courses']['closed'];           // 50.
+$cr   = $seed['courses']['registration'];     // 30.
+$ce   = $seed['courses']['expired_sale'];     // 40.
 $bill = array(
 	'first_name' => 'Bea',
 	'last_name'  => 'Buyer',
@@ -795,19 +984,82 @@ $bill = array(
 	'country'    => 'US',
 );
 
-$make_order( 'completed', $buyer, array( array( $cp, 80 ) ), 'completed', 80, array( 'transaction_id' => 'TXN-1', 'billing' => $bill, 'notes' => array( 'Payment received.' ) ) );
+$make_order(
+	'completed',
+	$buyer,
+	array( array( $cp, 80 ) ),
+	'completed',
+	80,
+	array(
+		'transaction_id' => 'TXN-1',
+		'billing'        => $bill,
+		'notes'          => array( 'Payment received.' ),
+	)
+);
 $make_order( 'raised', $buyer, array( array( $ce, 25 ) ), 'completed', 25, array( 'date' => '2025-03-01 08:00:00' ) );
-$make_order( 'discount_tax', $buyer2, array( array( $cc, 50, 40 ) ), 'completed', 44, array( 'discount' => 10, 'tax' => 4, 'method' => 'stripe' ) );
+$make_order(
+	'discount_tax',
+	$buyer2,
+	array( array( $cc, 50, 40 ) ),
+	'completed',
+	44,
+	array(
+		'discount' => 10,
+		'tax'      => 4,
+		'method'   => 'stripe',
+	)
+);
 $make_order( 'refunded', $buyer2, array( array( $cr, 30 ) ), 'refunded', 30, array( 'method' => 'stripe' ) );
 $make_order( 'pending', $buyer2, array( array( $ce, 40 ) ), 'pending', 40, array( 'method' => 'offline' ) );
 $make_order( 'on_hold', $buyer2, array( array( $ce, 40 ) ), 'on-hold', 40, array( 'method' => 'offline' ) );
 $make_order( 'cancelled', $buyer2, array( array( $ce, 40 ) ), 'cancelled', 40 );
-$make_order( 'failed', $buyer2, array( array( $ce, 40 ) ), 'failed', 40, array( 'method' => 'razorpay', 'method_title' => 'Razorpay India' ) );
+$make_order(
+	'failed',
+	$buyer2,
+	array( array( $ce, 40 ) ),
+	'failed',
+	40,
+	array(
+		'method'       => 'razorpay',
+		'method_title' => 'Razorpay India',
+	)
+);
 // On a course nobody is enrolled in: Masteriyo's guest-order enrollment lookup drops the empty user filter
 // and takes over the first enrollment it finds on the course.
-$make_order( 'guest', 0, array( array( $seed['courses']['recurring'], 20 ) ), 'completed', 20, array( 'method' => 'mollie', 'billing' => array( 'email' => 'guest@example.test' ) ) );
-$make_order( 'foreign', $buyer2, array( array( $cc, 45 ) ), 'completed', 45, array( 'currency' => 'EUR', 'base_currency' => 'USD' ) );
-$make_order( 'foreign_conv', $buyer2, array( array( $cr, 28 ) ), 'completed', 28, array( 'currency' => 'EUR', 'base_currency' => 'USD', 'conversion_total' => 30 ) );
+$make_order(
+	'guest',
+	0,
+	array( array( $seed['courses']['recurring'], 20 ) ),
+	'completed',
+	20,
+	array(
+		'method'  => 'mollie',
+		'billing' => array( 'email' => 'guest@example.test' ),
+	)
+);
+$make_order(
+	'foreign',
+	$buyer2,
+	array( array( $cc, 45 ) ),
+	'completed',
+	45,
+	array(
+		'currency'      => 'EUR',
+		'base_currency' => 'USD',
+	)
+);
+$make_order(
+	'foreign_conv',
+	$buyer2,
+	array( array( $cr, 28 ) ),
+	'completed',
+	28,
+	array(
+		'currency'         => 'EUR',
+		'base_currency'    => 'USD',
+		'conversion_total' => 30,
+	)
+);
 // A course deleted after it was sold.
 $gone = $make_course(
 	'deleted_after_sale',
@@ -837,9 +1089,9 @@ function tlmt_seed_set_status( $id, $status ) {
 }
 
 // Earnings and withdrawals, as the revenue-sharing add-on writes them (post author = instructor).
-$instr = $seed['users']['instructor_ok'];
-$earning = function ( $key, $order_key, $course, $status, $amounts ) use ( &$seed, $instr ) {
-	$id = wp_insert_post(
+$instr            = $seed['users']['instructor_ok'];
+$earning          = function ( $key, $order_key, $course, $status, $amounts ) use ( &$seed, $instr ) {
+	$id   = wp_insert_post(
 		array(
 			'post_type'     => 'mto-earning',
 			'post_status'   => 'draft',
@@ -886,7 +1138,7 @@ $earning( 'discount_tax', 'discount_tax', $cc, 'completed', $rates( 40 ) ); // 2
 $earning( 'refunded', 'refunded', $cr, 'refunded', $rates( 30 ) );          // 21, not in the balance.
 
 $seed['withdraws'] = array();
-$withdraw = function ( $key, $amount, $status, $method, $reason = '' ) use ( &$seed, $instr ) {
+$withdraw          = function ( $key, $amount, $status, $method, $reason = '' ) use ( &$seed, $instr ) {
 	$id = wp_insert_post(
 		array(
 			'post_type'     => 'mto-withdraw',
@@ -906,8 +1158,25 @@ $withdraw = function ( $key, $amount, $status, $method, $reason = '' ) use ( &$s
 	tlmt_seed_set_status( $id, $status );
 	$seed['withdraws'][ $key ] = $id;
 };
-$withdraw( 'approved', 30, 'approved', array( 'method' => 'paypal', 'paypal_email' => 'instr@example.test' ) );
-$withdraw( 'rejected', 20, 'rejected', array( 'method' => 'paypal', 'paypal_email' => 'instr@example.test' ), 'Wrong PayPal email' );
+$withdraw(
+	'approved',
+	30,
+	'approved',
+	array(
+		'method'       => 'paypal',
+		'paypal_email' => 'instr@example.test',
+	)
+);
+$withdraw(
+	'rejected',
+	20,
+	'rejected',
+	array(
+		'method'       => 'paypal',
+		'paypal_email' => 'instr@example.test',
+	),
+	'Wrong PayPal email'
+);
 $withdraw(
 	'pending',
 	10,
@@ -921,13 +1190,36 @@ $withdraw(
 		'swift_code'     => 'FBXX',
 	)
 );
-$withdraw( 'unsafe', 5, 'approved', array( 'method' => 'paypal', 'paypal_email' => '../wp-content/uploads/x.php' ) );
-$withdraw( 'unknown', 3, 'approved', array( 'method' => 'payoneer', 'payoneer_id' => 'P-1' ) );
-update_user_meta( $instr, '_withdraw_method_preference', array( 'method' => 'e_check', 'physical_address' => '9 Elm Rd' ) );
+$withdraw(
+	'unsafe',
+	5,
+	'approved',
+	array(
+		'method'       => 'paypal',
+		'paypal_email' => '../wp-content/uploads/x.php',
+	)
+);
+$withdraw(
+	'unknown',
+	3,
+	'approved',
+	array(
+		'method'      => 'payoneer',
+		'payoneer_id' => 'P-1',
+	)
+);
+update_user_meta(
+	$instr,
+	'_withdraw_method_preference',
+	array(
+		'method'           => 'e_check',
+		'physical_address' => '9 Elm Rd',
+	)
+);
 
 // Reviews and Q&A.
 $seed['comments'] = array();
-$comment = function ( $key, $type, $course, $user, $content, $args = array() ) use ( &$seed ) {
+$comment          = function ( $key, $type, $course, $user, $content, $args = array() ) use ( &$seed ) {
 	$u  = get_userdata( $user );
 	$id = wp_insert_comment(
 		array(
@@ -950,12 +1242,92 @@ $comment = function ( $key, $type, $course, $user, $content, $args = array() ) u
 	$seed['comments'][ $key ] = $id;
 	return $id;
 };
-$r1 = $comment( 'review_a', 'mto_course_review', $cp, $sa, 'Great course', array( 'rating' => 4, 'title' => 'Loved it' ) );
-$comment( 'review_b', 'mto_course_review', $cp, $sb, 'Too short', array( 'rating' => 2, 'approved' => '0', 'date' => '2025-05-02 12:00:00' ) );
+$r1               = $comment(
+	'review_a',
+	'mto_course_review',
+	$cp,
+	$sa,
+	'Great course',
+	array(
+		'rating' => 4,
+		'title'  => 'Loved it',
+	)
+);
+$comment(
+	'review_b',
+	'mto_course_review',
+	$cp,
+	$sb,
+	'Too short',
+	array(
+		'rating'   => 2,
+		'approved' => '0',
+		'date'     => '2025-05-02 12:00:00',
+	)
+);
 $comment( 'review_reply', 'mto_course_review', $cp, $instr, 'Thanks!', array( 'parent' => $r1 ) );
 $q1 = $comment( 'qa_question', 'mto_course_qa', $cp, $sa, 'How long is it?', array( 'date' => '2025-05-03 09:00:00' ) );
-$comment( 'qa_answer_1', 'mto_course_qa', $cp, $instr, 'About 3 hours.', array( 'parent' => $q1, 'date' => '2025-05-03 10:00:00' ) );
-$comment( 'qa_answer_2', 'mto_course_qa', $cp, $sb, 'Took me 4.', array( 'parent' => $q1, 'date' => '2025-05-03 11:00:00' ) );
+$comment(
+	'qa_answer_1',
+	'mto_course_qa',
+	$cp,
+	$instr,
+	'About 3 hours.',
+	array(
+		'parent' => $q1,
+		'date'   => '2025-05-03 10:00:00',
+	)
+);
+$comment(
+	'qa_answer_2',
+	'mto_course_qa',
+	$cp,
+	$sb,
+	'Took me 4.',
+	array(
+		'parent' => $q1,
+		'date'   => '2025-05-03 11:00:00',
+	)
+);
+
+// Masteriyo Pro sales data left on the site: counted in the report, never migrated.
+// Written directly, as Pro is not active to own these post types.
+$pro_post    = function ( $type, $title, $parent = 0 ) use ( $wpdb, $tag_post ) {
+	$wpdb->insert(
+		$wpdb->posts,
+		array(
+			'post_type'             => $type,
+			'post_status'           => 'publish',
+			'post_title'            => $title,
+			'post_name'             => sanitize_title( $title ),
+			'post_parent'           => $parent,
+			'post_author'           => 1,
+			'post_date'             => '2025-02-14 10:00:00',
+			'post_date_gmt'         => '2025-02-14 04:00:00',
+			'post_modified'         => '2025-02-14 10:00:00',
+			'post_modified_gmt'     => '2025-02-14 04:00:00',
+			'post_content'          => '',
+			'post_excerpt'          => '',
+			'to_ping'               => '',
+			'pinged'                => '',
+			'post_content_filtered' => '',
+		)
+	);
+	return $tag_post( $wpdb->insert_id );
+};
+$seed['pro'] = array(
+	'coupon' => $pro_post( 'mto-coupon', 'TLMTSEED10' ),
+	'refund' => $pro_post( 'mto-order-refund', 'Refund', $seed['orders']['completed'] ),
+);
+$wpdb->insert(
+	$wpdb->prefix . 'masteriyo_order_items',
+	array(
+		'order_item_name' => 'TLMTSEED10',
+		'order_item_type' => 'coupon',
+		'order_id'        => $seed['orders']['discount_tax'],
+	)
+);
+$seed['pro']['coupon_line'] = (int) $wpdb->insert_id;
 
 update_option( 'tlmt_masteriyo_seed', $seed, false );
 WP_CLI::success( 'Seeded: ' . wp_json_encode( $seed ) );

@@ -33,6 +33,56 @@ class SalesStep {
 	const REPORTED_OPT = 'tlmt_masteriyo_sales_reported';
 
 	/**
+	 * Masteriyo Pro sales data, by post type, with its report label.
+	 */
+	const PRO_POST_TYPES = array(
+		'mto-coupon'       => 'coupons',
+		'mto-order-refund' => 'partial refunds',
+		'mto-subscription' => 'subscriptions',
+		'mto-bundle'       => 'course bundles',
+		'mto-price-zone'   => 'price zones',
+	);
+
+	/**
+	 * Count Masteriyo Pro sales data left on the site and report it (not migrated).
+	 *
+	 * @return array Counts by label, for the ones found.
+	 */
+	public static function report_pro_data(): array {
+		global $wpdb;
+
+		$found = array();
+		foreach ( self::PRO_POST_TYPES as $post_type => $label ) {
+			$n = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_type = %s", $post_type ) );
+			if ( $n ) {
+				$found[ $label ] = $n;
+			}
+		}
+
+		$lines_table = $wpdb->prefix . 'masteriyo_order_items';
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $lines_table ) ) === $lines_table ) {
+			$n = (int) $wpdb->get_var( "SELECT COUNT(order_item_id) FROM {$lines_table} WHERE order_item_type = 'coupon'" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			if ( $n ) {
+				$found['coupon lines on orders'] = $n;
+			}
+		}
+
+		if ( $found ) {
+			$parts = array();
+			foreach ( $found as $label => $n ) {
+				$parts[] = $n . ' ' . $label;
+			}
+			Helper::report(
+				'orders',
+				/* translators: %s: list of counts, e.g. "2 coupons, 1 partial refunds" */
+				sprintf( __( 'Masteriyo Pro data was found and not migrated: %s. Order totals already include their coupon discounts.', 'tutor-lms-migration-tool' ), implode( ', ', $parts ) )
+			);
+		}
+
+		return $found;
+	}
+
+	/**
 	 * Parts in run order.
 	 *
 	 * @return array List of {entity, label, pending, total, migrate}.

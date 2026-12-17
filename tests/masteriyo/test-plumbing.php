@@ -66,39 +66,33 @@ require_once ABSPATH . 'wp-admin/includes/user.php';
 wp_delete_user( $subscriber );
 wp_set_current_user( $admin );
 
-// History handler writes one row, and only for Masteriyo. The LearnPress and LearnDash handlers
-// on the same shared action write a row for every vendor (known, deferred), so only the
-// Masteriyo handler is left on the action here.
-global $wp_filter;
-$saved_history_hook = $wp_filter['wp_ajax_insert_tutor_migration_data'] ?? null;
-remove_all_actions( 'wp_ajax_insert_tutor_migration_data' );
-add_action( 'wp_ajax_insert_tutor_migration_data', array( new MasteriyoToTutorMigration(), 'insert_tutor_migration_data' ) );
-$history = function () use ( $wpdb ) {
-	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_migration WHERE migration_vendor = 'masteriyo'" );
+// History: the screen posts Masteriyo's own action, so the other migrations' handlers on the shared
+// insert_tutor_migration_data action (LearnPress, LearnDash and LifterLMS write a row for any vendor)
+// never run for it. Every registered handler stays in place here.
+$all_history = function () use ( $wpdb ) {
+	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_migration" );
 };
-$before_all = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_migration" );
+$before_all  = $all_history();
 tlmt_ajax(
-	'insert_tutor_migration_data',
+	'masteriyo_insert_tutor_migration_data',
 	array(
 		$nonce_key         => $nonce,
 		'migration_type'   => 'Imported',
 		'migration_vendor' => 'sensei',
 	)
 );
-tlmt_eq( $before_all, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_migration" ), 'other vendor: Masteriyo handler writes nothing' );
+tlmt_eq( $before_all, $all_history(), 'other vendor: nothing written' );
 
-$before = $history();
 tlmt_ajax(
-	'insert_tutor_migration_data',
+	'masteriyo_insert_tutor_migration_data',
 	array(
 		$nonce_key         => $nonce,
 		'migration_type'   => 'Imported',
 		'migration_vendor' => 'masteriyo',
 	)
 );
-tlmt_eq( $before + 1, $history(), 'one history row per finished run' );
-$wpdb->query( "DELETE FROM {$wpdb->prefix}tutor_migration WHERE migration_vendor = 'masteriyo' ORDER BY id DESC LIMIT 1" );
-$wp_filter['wp_ajax_insert_tutor_migration_data'] = $saved_history_hook; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+tlmt_eq( $before_all + 1, $all_history(), 'exactly one history row per finished run, with every handler loaded' );
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}tutor_migration WHERE id = %d AND migration_vendor = 'masteriyo'", (int) $wpdb->get_var( "SELECT MAX(id) FROM {$wpdb->prefix}tutor_migration" ) ) );
 
 // Report endpoint.
 Helper::clear_report();

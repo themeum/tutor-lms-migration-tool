@@ -107,10 +107,16 @@ class Helper {
 			return;
 		}
 
-		$report[] = array(
+		$entry = array(
 			'step'    => $step,
 			'message' => $message,
 		);
+		// A step run again (alone) must not repeat its notes.
+		if ( in_array( $entry, $report, true ) ) {
+			return;
+		}
+
+		$report[] = $entry;
 		update_option( self::REPORT_OPT, $report, false );
 	}
 

@@ -178,7 +178,8 @@ class OrderMigrator {
 					'subtotal'  => (float) ( $line['meta']['subtotal'] ?? 0 ),
 					'total'     => (float) ( $line['meta']['total'] ?? 0 ),
 				);
-			} else {
+			} elseif ( 'coupon' !== $line['type'] ) {
+				// Coupon lines (Masteriyo Pro) are counted once for the whole run; the total already includes them.
 				$other[] = 'course' === $line['type'] ? sprintf( '"%s"', $line['name'] ) : $line['type'];
 			}
 		}
@@ -306,7 +307,8 @@ class OrderMigrator {
 			'subtotal_price'   => round( $subtotal, $decimals ),
 			'pre_tax_price'    => round( $inclusive ? $total : $total - $tax, $decimals ),
 			'tax_type'         => $tax > 0 ? ( $inclusive ? 'inclusive' : 'exclusive' ) : null,
-			'tax_rate'         => 0,
+			// Masteriyo stores only the tax amount; the rate is worked out from the price before tax.
+			'tax_rate'         => $tax > 0 && $total - $tax > 0 ? round( $tax / ( $total - $tax ) * 100, 2 ) : 0,
 			'tax_amount'       => $tax,
 			'total_price'      => round( $total, $decimals ),
 			'net_payment'      => round( max( 0.0, $total - $refund ), $decimals ),

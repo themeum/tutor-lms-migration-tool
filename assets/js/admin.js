@@ -539,7 +539,8 @@ jQuery(document).ready(function ($) {
                 postWithTutorNonce({
                     migration_type: 'Imported',
                     migration_vendor: migration_vendor,
-                    action: 'insert_tutor_migration_data'
+                    // Masteriyo has its own history action; the shared one also runs other migrations' handlers.
+                    action: 'masteriyo' === migration_vendor ? 'masteriyo_insert_tutor_migration_data' : 'insert_tutor_migration_data'
                 });
             }
             load_masteriyo_report();

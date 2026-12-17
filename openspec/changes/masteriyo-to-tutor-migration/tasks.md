@@ -44,9 +44,9 @@ Group 4 is checked in the database and through Tutor's own models (`OrderModel::
 
 ## 5. Integration and release
 
-- [ ] 5.1 Full run of all four steps on the seed, twice, with Tutor native monetization and again with WooCommerce monetization; verify the step report lists every unsupported item and that Masteriyo's tables, orders and comments hold the same rows before and after.
-- [ ] 5.2 Seed leftover Masteriyo Pro data (a coupon, a recurring course, a fill-in-the-blanks question, an `mto-order-refund`) and verify it is counted in the report and never migrated.
-- [ ] 5.3 phpcs on all new and changed files with `phpcs.xml.dist`; verify no new errors.
+- [x] 5.1 Full run of all four steps on the seed, twice, with Tutor native monetization and again with WooCommerce monetization; verify the step report lists every unsupported item and that Masteriyo's tables, orders and comments hold the same rows before and after.
+- [x] 5.2 Seed leftover Masteriyo Pro data (a coupon, a recurring course, a fill-in-the-blanks question, an `mto-order-refund`) and verify it is counted in the report and never migrated.
+- [x] 5.3 phpcs on all new and changed files with `phpcs.xml.dist`; verify no new errors.
 - [ ] 5.4 Update `readme.txt` (supported LMS list, changelog), `CLAUDE.md` (Masteriyo flow and gotchas) and `.claude/rules/data-migration.md` (comparison table, plus the §6 exception allowing earnings to be copied from a source that records its own commission split, per design D8); verify the documented WP-CLI test commands run as written.
 
 ## Workflow follow-up

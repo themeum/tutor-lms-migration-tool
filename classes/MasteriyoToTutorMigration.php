@@ -41,7 +41,9 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 		 */
 		public function __construct() {
 			add_filter( 'tutor_tool_pages', array( $this, 'tutor_tool_pages' ) );
-			add_action( 'wp_ajax_insert_tutor_migration_data', array( $this, 'insert_tutor_migration_data' ) );
+			// Its own action: the shared insert_tutor_migration_data also runs other migrations' handlers,
+			// some of which write a row for any vendor.
+			add_action( 'wp_ajax_masteriyo_insert_tutor_migration_data', array( $this, 'insert_tutor_migration_data' ) );
 			add_action( 'wp_ajax_masteriyo_migrate_all_data_to_tutor', array( $this, 'masteriyo_migrate_all_data_to_tutor' ) );
 			add_action( 'wp_ajax_tlmt_reset_migrated_items_count', array( $this, 'tlmt_reset_migrated_items_count' ) );
 			add_action( 'wp_ajax__get_masteriyo_live_progress_course_migrating_info', array( $this, 'live_progress' ) );
@@ -234,6 +236,10 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 		 * @return array
 		 */
 		public function migrate_orders( bool $first_batch ): array {
+			if ( $first_batch ) {
+				SalesStep::report_pro_data();
+			}
+
 			if ( 'tutor' !== tutor_utils()->get_option( 'monetize_by' ) ) {
 				$message = __( 'Masteriyo orders were not migrated because Tutor LMS sells courses through WooCommerce. Switch Tutor LMS to its native monetization and run the migration again to migrate them. Courses sold through WooCommerce keep their WooCommerce products and orders.', 'tutor-lms-migration-tool' );
 				if ( $first_batch ) {
