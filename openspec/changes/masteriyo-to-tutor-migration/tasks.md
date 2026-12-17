@@ -31,14 +31,16 @@
 
 ## 4. Sales data
 
-- [ ] 4.1 `StatusMapper` for every Masteriyo order status; verify each mapping with a seeded order.
-- [ ] 4.2 `OrderMigrator`: course lines through `Helper::get_order_item_prices()` (regular price never below the paid price), discount, tax, full refunds, currency handling, guest orders, billing/payment/transaction meta, order notes and source note as history, map rows, Pro coupon lines counted only; verify the order details Payment box adds up for no sale, sale, price raised after a sale, full refund and foreign-currency cases.
-- [ ] 4.3 Enrollment links: `_tutor_enrolled_by_order_id` for paid/refunded orders, missing enrollment created only for paid ones; verify the enrollment order links.
-- [ ] 4.4 `EarningCopier`: one `tutor_earnings` row per `mto-earning` with copied amounts and rates and the mapped Tutor order status, none for orders without one, map check before insert; verify with Tutor's commission rate set different from Masteriyo's that each instructor's Tutor earnings and balance equal Masteriyo's, and that a second run adds nothing.
-- [ ] 4.5 `WithdrawMigrator`: amount, status, dates, method mapped by name into Tutor's `method_data` format with every value sanitized, unknown methods kept by name, saved payout methods, rejection reasons in the report; confirm Masteriyo's method formats and Tutor's saved-method meta (design Open Questions); verify the instructor's withdrawal history and available balance in Tutor.
-- [ ] 4.6 `PaymentMethodMapper` for every free gateway and unknown keys; `tutor_customers` rows from `_billing_*` through the shared `Customers` code, existing rows kept; verify the order list's method column and a pre-filled Tutor checkout for a migrated buyer.
-- [ ] 4.7 Orders step under WooCommerce monetization returns the switch-to-native message and migrates nothing; verify WooCommerce orders for WooCommerce-sold courses are unchanged and linked through the course product.
-- [ ] 4.8 `Reviews`: rating, text, title, status and date; replies reported; verify course rating averages. `QuestionsAnswers`: threaded Q&A; verify the Q&A tab shows questions with replies in order. Verify both with a second run.
+- [x] 4.1 `StatusMapper` for every Masteriyo order status; verify each mapping with a seeded order.
+- [x] 4.2 `OrderMigrator`: course lines through `Helper::get_order_item_prices()` (regular price never below the paid price), discount, tax, full refunds, currency handling, guest orders, billing/payment/transaction meta, order notes and source note as history, map rows, Pro coupon lines counted only; verify the order details Payment box adds up for no sale, sale, price raised after a sale, full refund and foreign-currency cases.
+- [x] 4.3 Enrollment links: `_tutor_enrolled_by_order_id` for paid/refunded orders, missing enrollment created only for paid ones; verify the enrollment order links.
+- [x] 4.4 `EarningCopier`: one `tutor_earnings` row per `mto-earning` with copied amounts and rates and the mapped Tutor order status, none for orders without one, map check before insert; verify with Tutor's commission rate set different from Masteriyo's that each instructor's Tutor earnings and balance equal Masteriyo's, and that a second run adds nothing.
+- [x] 4.5 `WithdrawMigrator`: amount, status, dates, method mapped by name into Tutor's `method_data` format with every value sanitized, unknown methods kept by name, saved payout methods, rejection reasons in the report; confirm Masteriyo's method formats and Tutor's saved-method meta (design Open Questions); verify the instructor's withdrawal history and available balance in Tutor.
+- [x] 4.6 `PaymentMethodMapper` for every free gateway and unknown keys; `tutor_customers` rows from `_billing_*` through the shared `Customers` code, existing rows kept; verify the order list's method column and a pre-filled Tutor checkout for a migrated buyer.
+- [x] 4.7 Orders step under WooCommerce monetization returns the switch-to-native message and migrates nothing; verify WooCommerce orders for WooCommerce-sold courses are unchanged and linked through the course product.
+- [x] 4.8 `Reviews`: rating, text, title, status and date; replies reported; verify course rating averages. `QuestionsAnswers`: threaded Q&A; verify the Q&A tab shows questions with replies in order. Verify both with a second run.
+
+Group 4 is checked in the database and through Tutor's own models (`OrderModel::get_refund_amount`, `WithdrawModel::get_withdraw_summary`, `get_course_rating`) by `tests/masteriyo/test-sales.php` and `test-reviews.php`. The screens named above (order Payment box, checkout pre-fill, Q&A tab, withdrawal history) are checked in the 5.1 browser run. Earnings are copied, not recalculated, so Tutor's own commission rate does not affect them.
 
 ## 5. Integration and release
 

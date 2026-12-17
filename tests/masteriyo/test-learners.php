@@ -106,16 +106,18 @@ try {
 	WP_CLI::log( 'Enrollments, run 1' );
 	$r1 = tlmt_run_step( array( $migration, 'migrate_enrollments' ) );
 	tlmt_eq( 0, $r1['failed_total'], 'no failures' );
-	tlmt_eq( 10, $r1['total'], 'total = enrollment rows + wishlist items of migrated courses' );
-	tlmt_eq( 10, $r1['migrated'], 'migrated is cumulative and complete' );
+	$course_in      = implode( ',', array_map( 'intval', $c ) );
+	$expected_total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}masteriyo_user_items WHERE item_type = 'user_course' AND item_id IN ($course_in)" ) + count( $seed['wishlist'] ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	tlmt_eq( $expected_total, $r1['total'], 'total = enrollment rows + wishlist items of migrated courses' );
+	tlmt_eq( $expected_total, $r1['migrated'], 'migrated is cumulative and complete' );
 	tlmt_eq( 0, $r1['remaining'], 'nothing remaining' );
 	$after1 = $counts();
 
 	// Enrollments.
 	$e = $enrollment( $sa, $c['paid_full'] );
 	tlmt_eq( 'completed', $e->post_status ?? '', 'active enrollment → completed' );
-	tlmt_eq( '2026-02-10 04:00:00', $e->post_date_gmt ?? '', 'post_date_gmt = Masteriyo date_start (UTC)' );
-	tlmt_eq( get_date_from_gmt( '2026-02-10 04:00:00' ), $e->post_date ?? '', 'post_date in site time' );
+	tlmt_eq( $seed['dates']['a_paid'], $e->post_date_gmt ?? '', 'post_date_gmt = Masteriyo date_start (UTC)' );
+	tlmt_eq( get_date_from_gmt( $seed['dates']['a_paid'] ), $e->post_date ?? '', 'post_date in site time' );
 	tlmt_eq( 'self', get_post_meta( $e->ID, '_tutor_enrolled_by', true ), 'self enrollment' );
 	tlmt_eq( $items['a_paid'], (int) get_post_meta( $e->ID, Enrollments::SOURCE_META, true ), 'source user item stored' );
 	tlmt_check( (bool) tutor_utils()->is_enrolled( $c['paid_full'], $sa ), 'Tutor sees student A enrolled' );
@@ -131,13 +133,14 @@ try {
 	tlmt_check( tlmt_report_has( 'Masteriyo group #987654' ), 'group enrollment reported' );
 
 	tlmt_eq( 'guest', Helper::map()->get( Enrollments::ENTITY, $items['guest'] )->note ?? '', 'guest enrollment skipped' );
-	tlmt_check( tlmt_report_has( '1 guest enrollment' ), 'guest count reported' );
+	// The seeded guest row plus the one Masteriyo makes for the guest order.
+	tlmt_check( tlmt_report_has( '2 guest enrollments' ), 'guest count reported' );
 	tlmt_eq( MigrationMap::STATUS_SKIPPED, Helper::map()->get( Enrollments::ENTITY, $items['deleted_user'] )->status ?? '', 'deleted user skipped' );
 	tlmt_check( tlmt_report_has( 'deleted user #99999999' ), 'deleted user reported' );
 	tlmt_eq( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'tutor_enrolled' AND post_author = 99999999" ), 'no enrollment for deleted user' );
 
 	// Students.
-	tlmt_eq( strtotime( '2026-02-10 04:00:00 UTC' ), (int) get_user_meta( $sa, '_is_tutor_student', true ), 'student time = earliest enrollment (Unix)' );
+	tlmt_eq( strtotime( '2026-02-12 18:30:00 UTC' ), (int) get_user_meta( $sa, '_is_tutor_student', true ), 'student time = earliest enrollment (Unix)' );
 	tlmt_check( (int) get_user_meta( (int) $u['student_roleonly'], '_is_tutor_student', true ) > 0, 'role-only student becomes a Tutor student' );
 
 	// Progress.
@@ -219,7 +222,7 @@ try {
 	// ---------- Run 2: nothing new ----------
 	WP_CLI::log( 'Enrollments, run 2' );
 	$r2 = tlmt_run_step( array( $migration, 'migrate_enrollments' ) );
-	tlmt_eq( 10, $r2['migrated'], 're-run: migrated unchanged' );
+	tlmt_eq( $expected_total, $r2['migrated'], 're-run: migrated unchanged' );
 	tlmt_eq( $after1, $counts(), 're-run creates nothing' );
 
 	// ---------- Re-run after clearing the map: no duplicate enrollments or completions ----------

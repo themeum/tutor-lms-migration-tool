@@ -533,7 +533,10 @@ $sb = $seed['users']['student_b'];
 $L  = $seed['lessons'];
 $Q  = $seed['questions'];
 
-$enroll( 'a_paid', $sa, $c1, 'active', '2026-02-10 04:00:00' );
+// Course 1 expires enrollments after 30 days, and Masteriyo's background job revokes older ones,
+// so this active enrollment starts a few days before the seed runs.
+$seed['dates']['a_paid'] = gmdate( 'Y-m-d 04:00:00', time() - 5 * DAY_IN_SECONDS );
+$enroll( 'a_paid', $sa, $c1, 'active', $seed['dates']['a_paid'] );
 $enroll( 'a_closed_manual', $sa, $c3, 'active', '2026-02-12 18:30:00', null, array( '_source' => 'manual' ) );
 $enroll( 'b_closed_inactive', $sb, $c3, 'inactive', '2026-02-13 00:00:00' );
 $enroll( 'b_open_expired', $sb, $seed['courses']['open_empty'], 'active', '2025-01-01 00:00:00', '2025-06-01 00:00:00' );
@@ -691,6 +694,268 @@ foreach ( array(
 }
 // Already in student A's Tutor wishlist: must not be added twice.
 add_user_meta( $sa, '_tutor_course_wishlist', $seed['courses']['registration'] );
+
+update_option( 'tlmt_masteriyo_seed', $seed, false );
+
+// ---------- Sales ----------
+$buyer  = $make_user(
+	'buyer',
+	'masteriyo_student',
+	array(
+		'_billing_first_name' => 'Bea',
+		'_billing_last_name'  => 'Buyer',
+		'_billing_email'      => 'bea@example.test',
+		'_billing_phone'      => '555-0100',
+		'_billing_address_1'  => '1 Main St',
+		'_billing_city'       => 'Springfield',
+		'_billing_state'      => 'IL',
+		'_billing_postcode'   => '62701',
+		'_billing_country'    => 'US',
+	)
+);
+$buyer2 = $make_user( 'buyer2', 'masteriyo_student' );
+$seed['orders'] = array();
+
+$make_order = function ( $key, $customer, $lines, $status, $total, $args = array() ) use ( &$seed ) {
+	$order = masteriyo( 'order' );
+	$order->set_customer_id( $customer );
+	$order->set_status( 'pending' );
+	$order->set_currency( $args['currency'] ?? 'USD' );
+	$order->set_total( $total );
+	$order->set_payment_method( $args['method'] ?? 'paypal' );
+	$order->set_payment_method_title( $args['method_title'] ?? '' );
+	$order->set_transaction_id( $args['transaction_id'] ?? '' );
+	$order->set_discount_total( $args['discount'] ?? 0 );
+	$order->set_tax_total( $args['tax'] ?? 0 );
+	$order->set_date_created( $args['date'] ?? '2025-02-14 10:00:00' );
+	$order->set_customer_note( $args['note'] ?? '' );
+	if ( isset( $args['conversion_total'] ) ) {
+		$order->set_conversion_total( $args['conversion_total'] );
+	}
+	if ( isset( $args['base_currency'] ) ) {
+		$order->set_base_currency( $args['base_currency'] );
+	}
+	foreach ( $args['billing'] ?? array() as $field => $value ) {
+		$order->{'set_billing_' . $field}( $value );
+	}
+	$order->save();
+	update_post_meta( $order->get_id(), '_tlmt_seed', 1 );
+	$seed['orders'][ $key ] = $order->get_id();
+	update_option( 'tlmt_masteriyo_seed', $seed, false );
+	foreach ( $lines as $line ) {
+		$item = masteriyo( 'order-item.course' );
+		$item->set_course_id( $line[0] );
+		$item->set_name( get_the_title( $line[0] ) ? get_the_title( $line[0] ) : 'Deleted course' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( $line[1] );
+		$item->set_total( $line[2] ?? $line[1] );
+		$order->add_item( $item );
+	}
+	$order->save();
+	if ( 'pending' !== $status ) {
+		$order = masteriyo_get_order( $order->get_id() );
+		$order->update_status( $status );
+		$order = masteriyo_get_order( $order->get_id() );
+		if ( $order->get_status() !== $status ) {
+			WP_CLI::error( "Order $key stayed " . $order->get_status() );
+		}
+		// Masteriyo stamps the paid/completed time with "now": use the order date.
+		if ( $order->get_date_paid( 'edit' ) ) {
+			$order->set_date_paid( strtotime( ( $args['date'] ?? '2025-02-14 10:00:00' ) . ' UTC' ) + 300 );
+		}
+		if ( $order->get_date_completed( 'edit' ) ) {
+			$order->set_date_completed( strtotime( ( $args['date'] ?? '2025-02-14 10:00:00' ) . ' UTC' ) + 300 );
+		}
+		$order->save();
+	}
+	foreach ( $args['notes'] ?? array() as $note ) {
+		$order->add_order_note( $note );
+	}
+	// Masteriyo keeps only methods of enabled gateways; a site that had the gateway stored the key.
+	if ( '' === (string) get_post_meta( $order->get_id(), '_payment_method', true ) ) {
+		update_post_meta( $order->get_id(), '_payment_method', $args['method'] ?? 'paypal' );
+	}
+	update_post_meta( $order->get_id(), '_tlmt_seed', 1 );
+	$seed['orders'][ $key ] = $order->get_id();
+	update_option( 'tlmt_masteriyo_seed', $seed, false ); // Keep IDs if a later step fails.
+	return $order->get_id();
+};
+
+$cp = $c1;                                  // 100, sale 80.
+$cc = $seed['courses']['closed'];           // 50.
+$cr = $seed['courses']['registration'];     // 30.
+$ce = $seed['courses']['expired_sale'];     // 40.
+$bill = array(
+	'first_name' => 'Bea',
+	'last_name'  => 'Buyer',
+	'email'      => 'bea@example.test',
+	'address_1'  => '1 Main St',
+	'city'       => 'Springfield',
+	'postcode'   => '62701',
+	'country'    => 'US',
+);
+
+$make_order( 'completed', $buyer, array( array( $cp, 80 ) ), 'completed', 80, array( 'transaction_id' => 'TXN-1', 'billing' => $bill, 'notes' => array( 'Payment received.' ) ) );
+$make_order( 'raised', $buyer, array( array( $ce, 25 ) ), 'completed', 25, array( 'date' => '2025-03-01 08:00:00' ) );
+$make_order( 'discount_tax', $buyer2, array( array( $cc, 50, 40 ) ), 'completed', 44, array( 'discount' => 10, 'tax' => 4, 'method' => 'stripe' ) );
+$make_order( 'refunded', $buyer2, array( array( $cr, 30 ) ), 'refunded', 30, array( 'method' => 'stripe' ) );
+$make_order( 'pending', $buyer2, array( array( $ce, 40 ) ), 'pending', 40, array( 'method' => 'offline' ) );
+$make_order( 'on_hold', $buyer2, array( array( $ce, 40 ) ), 'on-hold', 40, array( 'method' => 'offline' ) );
+$make_order( 'cancelled', $buyer2, array( array( $ce, 40 ) ), 'cancelled', 40 );
+$make_order( 'failed', $buyer2, array( array( $ce, 40 ) ), 'failed', 40, array( 'method' => 'razorpay', 'method_title' => 'Razorpay India' ) );
+// On a course nobody is enrolled in: Masteriyo's guest-order enrollment lookup drops the empty user filter
+// and takes over the first enrollment it finds on the course.
+$make_order( 'guest', 0, array( array( $seed['courses']['recurring'], 20 ) ), 'completed', 20, array( 'method' => 'mollie', 'billing' => array( 'email' => 'guest@example.test' ) ) );
+$make_order( 'foreign', $buyer2, array( array( $cc, 45 ) ), 'completed', 45, array( 'currency' => 'EUR', 'base_currency' => 'USD' ) );
+$make_order( 'foreign_conv', $buyer2, array( array( $cr, 28 ) ), 'completed', 28, array( 'currency' => 'EUR', 'base_currency' => 'USD', 'conversion_total' => 30 ) );
+// A course deleted after it was sold.
+$gone = $make_course(
+	'deleted_after_sale',
+	array(
+		'name'          => 'TLMT Seed Deleted Course',
+		'author'        => $seed['users']['instructor_ok'],
+		'access_mode'   => 'one_time',
+		'regular_price' => '15',
+	)
+);
+$make_order( 'no_course', $buyer2, array( array( $gone, 15 ) ), 'completed', 15, array( 'method' => 'lemon-squeezy' ) );
+wp_delete_post( $gone, true );
+unset( $seed['courses']['deleted_after_sale'] );
+$make_order( 'two_courses', $buyer, array( array( $cc, 50 ), array( $cr, 30 ) ), 'completed', 80 );
+
+/**
+ * Set a post's status without status-change hooks: Masteriyo handles "completed"/"refunded" transitions
+ * of any post as order changes and, finding no order, rewrites the first enrollment in its table.
+ *
+ * @param int    $id     Post ID.
+ * @param string $status Status.
+ */
+function tlmt_seed_set_status( $id, $status ) {
+	global $wpdb;
+	$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ) );
+	clean_post_cache( $id );
+}
+
+// Earnings and withdrawals, as the revenue-sharing add-on writes them (post author = instructor).
+$instr = $seed['users']['instructor_ok'];
+$earning = function ( $key, $order_key, $course, $status, $amounts ) use ( &$seed, $instr ) {
+	$id = wp_insert_post(
+		array(
+			'post_type'     => 'mto-earning',
+			'post_status'   => 'draft',
+			'post_author'   => $instr,
+			'post_title'    => 'Earning',
+			'post_date'     => '2025-02-14 16:00:00',
+			'post_date_gmt' => '2025-02-14 16:00:00',
+		)
+	);
+	$meta = array_merge(
+		array(
+			'_user_id'               => $instr,
+			'_course_id'             => $course,
+			'_order_id'              => $seed['orders'][ $order_key ],
+			'_order_status'          => $status,
+			'_commission_type'       => 'percentage',
+			'_deductible_fee_type'   => '',
+			'_deductible_fee_name'   => '',
+			'_deductible_fee_amount' => 0,
+		),
+		$amounts
+	);
+	foreach ( $meta as $k => $v ) {
+		update_post_meta( $id, $k, $v );
+	}
+	update_post_meta( $id, '_tlmt_seed', 1 );
+	tlmt_seed_set_status( $id, $status );
+	$seed['earnings'][ $key ] = $id;
+};
+$seed['earnings'] = array();
+$rates            = function ( $total ) {
+	return array(
+		'_total_amount'       => $total,
+		'_grand_total_amount' => $total,
+		'_instructor_rate'    => 70,
+		'_instructor_amount'  => round( $total * 0.7, 2 ),
+		'_admin_rate'         => 30,
+		'_admin_amount'       => round( $total * 0.3, 2 ),
+	);
+};
+$earning( 'completed', 'completed', $cp, 'completed', $rates( 80 ) );       // 56.
+$earning( 'raised', 'raised', $ce, 'completed', $rates( 25 ) );             // 17.5.
+$earning( 'discount_tax', 'discount_tax', $cc, 'completed', $rates( 40 ) ); // 28.
+$earning( 'refunded', 'refunded', $cr, 'refunded', $rates( 30 ) );          // 21, not in the balance.
+
+$seed['withdraws'] = array();
+$withdraw = function ( $key, $amount, $status, $method, $reason = '' ) use ( &$seed, $instr ) {
+	$id = wp_insert_post(
+		array(
+			'post_type'     => 'mto-withdraw',
+			'post_status'   => 'draft',
+			'post_author'   => $instr,
+			'post_title'    => 'Withdraw',
+			'post_date'     => '2025-04-01 09:00:00',
+			'post_date_gmt' => '2025-04-01 03:00:00',
+		)
+	);
+	update_post_meta( $id, '_withdraw_amount', $amount );
+	update_post_meta( $id, '_withdraw_method', $method );
+	if ( $reason ) {
+		update_post_meta( $id, '_rejection_detail', $reason );
+	}
+	update_post_meta( $id, '_tlmt_seed', 1 );
+	tlmt_seed_set_status( $id, $status );
+	$seed['withdraws'][ $key ] = $id;
+};
+$withdraw( 'approved', 30, 'approved', array( 'method' => 'paypal', 'paypal_email' => 'instr@example.test' ) );
+$withdraw( 'rejected', 20, 'rejected', array( 'method' => 'paypal', 'paypal_email' => 'instr@example.test' ), 'Wrong PayPal email' );
+$withdraw(
+	'pending',
+	10,
+	'pending',
+	array(
+		'method'         => 'bank_transfer',
+		'bank_name'      => 'First Bank',
+		'account_name'   => 'Instructor OK',
+		'account_number' => '123456',
+		'iban'           => 'DE00 1234',
+		'swift_code'     => 'FBXX',
+	)
+);
+$withdraw( 'unsafe', 5, 'approved', array( 'method' => 'paypal', 'paypal_email' => '../wp-content/uploads/x.php' ) );
+$withdraw( 'unknown', 3, 'approved', array( 'method' => 'payoneer', 'payoneer_id' => 'P-1' ) );
+update_user_meta( $instr, '_withdraw_method_preference', array( 'method' => 'e_check', 'physical_address' => '9 Elm Rd' ) );
+
+// Reviews and Q&A.
+$seed['comments'] = array();
+$comment = function ( $key, $type, $course, $user, $content, $args = array() ) use ( &$seed ) {
+	$u  = get_userdata( $user );
+	$id = wp_insert_comment(
+		array(
+			'comment_post_ID'  => $course,
+			'comment_type'     => $type,
+			'user_id'          => $user,
+			'comment_author'   => $u ? $u->user_login : '',
+			'comment_content'  => $content,
+			'comment_approved' => $args['approved'] ?? '1',
+			'comment_karma'    => $args['rating'] ?? 0,
+			'comment_parent'   => $args['parent'] ?? 0,
+			'comment_date'     => $args['date'] ?? '2025-05-01 12:00:00',
+			'comment_date_gmt' => get_gmt_from_date( $args['date'] ?? '2025-05-01 12:00:00' ),
+		)
+	);
+	if ( isset( $args['title'] ) ) {
+		update_comment_meta( $id, '_title', $args['title'] );
+	}
+	update_comment_meta( $id, '_tlmt_seed', 1 );
+	$seed['comments'][ $key ] = $id;
+	return $id;
+};
+$r1 = $comment( 'review_a', 'mto_course_review', $cp, $sa, 'Great course', array( 'rating' => 4, 'title' => 'Loved it' ) );
+$comment( 'review_b', 'mto_course_review', $cp, $sb, 'Too short', array( 'rating' => 2, 'approved' => '0', 'date' => '2025-05-02 12:00:00' ) );
+$comment( 'review_reply', 'mto_course_review', $cp, $instr, 'Thanks!', array( 'parent' => $r1 ) );
+$q1 = $comment( 'qa_question', 'mto_course_qa', $cp, $sa, 'How long is it?', array( 'date' => '2025-05-03 09:00:00' ) );
+$comment( 'qa_answer_1', 'mto_course_qa', $cp, $instr, 'About 3 hours.', array( 'parent' => $q1, 'date' => '2025-05-03 10:00:00' ) );
+$comment( 'qa_answer_2', 'mto_course_qa', $cp, $sb, 'Took me 4.', array( 'parent' => $q1, 'date' => '2025-05-03 11:00:00' ) );
 
 update_option( 'tlmt_masteriyo_seed', $seed, false );
 WP_CLI::success( 'Seeded: ' . wp_json_encode( $seed ) );

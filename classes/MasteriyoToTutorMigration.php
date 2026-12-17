@@ -11,6 +11,8 @@
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\CourseMigrator;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Enrollments;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Helper;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Orders\SalesStep;
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Reviews;
 use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Users;
 use Themeum\TutorLMSMigrationTool\MigrationMap;
 
@@ -161,6 +163,18 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 					}
 					wp_send_json_success( $this->migrate_enrollments( $this->is_first_batch( 'enrollment' ) ) );
 					break;
+				case 'orders':
+					if ( ! $this->courses_migrated() ) {
+						wp_send_json_error( array( 'message' => __( 'Migrate the courses first: orders can only be added for migrated courses.', 'tutor-lms-migration-tool' ) ) );
+					}
+					wp_send_json_success( $this->migrate_orders( $this->is_first_batch( 'order' ) ) );
+					break;
+				case 'reviews':
+					if ( ! $this->courses_migrated() ) {
+						wp_send_json_error( array( 'message' => __( 'Migrate the courses first: reviews can only be added to migrated courses.', 'tutor-lms-migration-tool' ) ) );
+					}
+					wp_send_json_success( $this->migrate_reviews( $this->is_first_batch( 'review' ) ) );
+					break;
 				default:
 					wp_send_json_error( array( 'message' => __( 'Unknown migration type.', 'tutor-lms-migration-tool' ) ) );
 					break;
@@ -204,6 +218,63 @@ if ( ! class_exists( 'MasteriyoToTutorMigration' ) ) {
 			}
 
 			$result = Enrollments::run_batch( Helper::batch_size( 'enrollment', 20 ) );
+			update_option( self::PROGRESS_OPT, $result['migrated'], false );
+
+			return $result;
+		}
+
+		/**
+		 * Orders step: orders, customer records, earnings, withdrawals and payout methods.
+		 *
+		 * Under WooCommerce monetization nothing is migrated: Masteriyo's native orders can only
+		 * become Tutor native orders.
+		 *
+		 * @param bool $first_batch Whether this batch starts the step.
+		 *
+		 * @return array
+		 */
+		public function migrate_orders( bool $first_batch ): array {
+			if ( 'tutor' !== tutor_utils()->get_option( 'monetize_by' ) ) {
+				$message = __( 'Masteriyo orders were not migrated because Tutor LMS sells courses through WooCommerce. Switch Tutor LMS to its native monetization and run the migration again to migrate them. Courses sold through WooCommerce keep their WooCommerce products and orders.', 'tutor-lms-migration-tool' );
+				if ( $first_batch ) {
+					Helper::report( 'orders', $message );
+				}
+				return array(
+					'has_more'   => false,
+					'migrated'   => 0,
+					'failed'     => 0,
+					'total'      => 0,
+					'remaining'  => 0,
+					'batch_size' => 0,
+					'message'    => $message,
+				);
+			}
+
+			if ( $first_batch ) {
+				delete_option( self::PROGRESS_OPT );
+				SalesStep::start();
+			}
+
+			$result = SalesStep::run_batch( Helper::batch_size( 'order', 20 ) );
+			update_option( self::PROGRESS_OPT, $result['migrated'], false );
+
+			return $result;
+		}
+
+		/**
+		 * Reviews step: course reviews, then Q&A.
+		 *
+		 * @param bool $first_batch Whether this batch starts the step.
+		 *
+		 * @return array
+		 */
+		public function migrate_reviews( bool $first_batch ): array {
+			if ( $first_batch ) {
+				delete_option( self::PROGRESS_OPT );
+				Reviews::start();
+			}
+
+			$result = Reviews::run_batch( Helper::batch_size( 'review', 50 ) );
 			update_option( self::PROGRESS_OPT, $result['migrated'], false );
 
 			return $result;

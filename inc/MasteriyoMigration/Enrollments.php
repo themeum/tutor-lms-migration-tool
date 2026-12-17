@@ -225,8 +225,6 @@ class Enrollments {
 	 * @return int Enrollment post ID.
 	 */
 	private function enroll( $row, int $user_id, int $course_id ): int {
-		global $wpdb;
-
 		$item_id    = (int) $row->id;
 		$start_utc  = '' !== Helper::utc_to_site( $row->date_start ) ? (string) $row->date_start : '';
 		$start_time = Helper::utc_to_timestamp( $start_utc );
@@ -258,44 +256,9 @@ class Enrollments {
 			);
 		}
 
-		$enrollment_id = (int) $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_type = 'tutor_enrolled' AND post_author = %d AND post_parent = %d ORDER BY ID DESC LIMIT 1",
-				$user_id,
-				$course_id
-			)
-		);
-
+		$enrollment_id = self::find_enrollment( $user_id, $course_id );
 		if ( ! $enrollment_id ) {
-			$inserted = $wpdb->insert(
-				$wpdb->posts,
-				array(
-					'post_type'             => 'tutor_enrolled',
-					/* translators: %s: course title */
-					'post_title'            => sprintf( __( 'Course Enrolled – %s', 'tutor-lms-migration-tool' ), get_the_title( $course_id ) ),
-					'post_status'           => $status,
-					'post_author'           => $user_id,
-					'post_parent'           => $course_id,
-					'post_date'             => get_date_from_gmt( $start_utc ),
-					'post_date_gmt'         => $start_utc,
-					'post_modified'         => get_date_from_gmt( $start_utc ),
-					'post_modified_gmt'     => $start_utc,
-					'post_content'          => '',
-					'post_excerpt'          => '',
-					'to_ping'               => '',
-					'pinged'                => '',
-					'post_content_filtered' => '',
-					'post_name'             => 'tutor-enrolled-' . $item_id,
-					'guid'                  => '',
-					'comment_status'        => 'closed',
-					'ping_status'           => 'closed',
-				)
-			);
-			if ( ! $inserted ) {
-				throw new \RuntimeException( 'The enrollment could not be created: ' . esc_html( $wpdb->last_error ) );
-			}
-			$enrollment_id = (int) $wpdb->insert_id;
-			clean_post_cache( $enrollment_id );
+			$enrollment_id = self::insert_enrollment( $user_id, $course_id, $status, $start_utc, 'tutor-enrolled-' . $item_id );
 		}
 
 		update_post_meta( $enrollment_id, self::SOURCE_META, $item_id );
@@ -303,10 +266,7 @@ class Enrollments {
 
 		Users::make_student( $user_id, $start_time > 0 ? $start_time : time() );
 
-		if ( class_exists( '\Tutor\Cache\TutorCache' ) ) {
-			\Tutor\Cache\TutorCache::set( "tutor_is_enrolled_{$course_id}_{$user_id}_1", false );
-			\Tutor\Cache\TutorCache::set( "tutor_is_enrolled_{$course_id}_{$user_id}_", false );
-		}
+		self::clear_enrollment_cache( $user_id, $course_id );
 
 		return $enrollment_id;
 	}
@@ -330,6 +290,91 @@ class Enrollments {
 			return 0 === strpos( $created_via, 'manual-enrollment' ) ? 'admin' : 'order';
 		}
 		return 'automatic' === $source ? 'order' : 'self';
+	}
+
+	/**
+	 * The student's Tutor enrollment in a course, or 0.
+	 *
+	 * @param int $user_id   User ID.
+	 * @param int $course_id Course ID.
+	 *
+	 * @return int
+	 */
+	public static function find_enrollment( int $user_id, int $course_id ): int {
+		global $wpdb;
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT ID FROM {$wpdb->posts} WHERE post_type = 'tutor_enrolled' AND post_author = %d AND post_parent = %d ORDER BY ID DESC LIMIT 1",
+				$user_id,
+				$course_id
+			)
+		);
+	}
+
+	/**
+	 * Insert a Tutor enrollment post without firing save hooks.
+	 *
+	 * @param int    $user_id   User ID.
+	 * @param int    $course_id Course ID.
+	 * @param string $status    completed, pending or cancel.
+	 * @param string $date_gmt  Enrollment time, UTC.
+	 * @param string $name      Post slug.
+	 *
+	 * @throws \RuntimeException When the insert fails.
+	 *
+	 * @return int Enrollment post ID.
+	 */
+	public static function insert_enrollment( int $user_id, int $course_id, string $status, string $date_gmt, string $name ): int {
+		global $wpdb;
+
+		$inserted = $wpdb->insert(
+			$wpdb->posts,
+			array(
+				'post_type'             => 'tutor_enrolled',
+				/* translators: %s: course title */
+				'post_title'            => sprintf( __( 'Course Enrolled – %s', 'tutor-lms-migration-tool' ), get_the_title( $course_id ) ),
+				'post_status'           => $status,
+				'post_author'           => $user_id,
+				'post_parent'           => $course_id,
+				'post_date'             => get_date_from_gmt( $date_gmt ),
+				'post_date_gmt'         => $date_gmt,
+				'post_modified'         => get_date_from_gmt( $date_gmt ),
+				'post_modified_gmt'     => $date_gmt,
+				'post_content'          => '',
+				'post_excerpt'          => '',
+				'to_ping'               => '',
+				'pinged'                => '',
+				'post_content_filtered' => '',
+				'post_name'             => $name,
+				'guid'                  => '',
+				'comment_status'        => 'closed',
+				'ping_status'           => 'closed',
+			)
+		);
+		if ( ! $inserted ) {
+			throw new \RuntimeException( 'The enrollment could not be created: ' . esc_html( $wpdb->last_error ) );
+		}
+
+		$enrollment_id = (int) $wpdb->insert_id;
+		clean_post_cache( $enrollment_id );
+		self::clear_enrollment_cache( $user_id, $course_id );
+
+		return $enrollment_id;
+	}
+
+	/**
+	 * Clear Tutor's cached enrollment check for a student and course.
+	 *
+	 * @param int $user_id   User ID.
+	 * @param int $course_id Course ID.
+	 *
+	 * @return void
+	 */
+	public static function clear_enrollment_cache( int $user_id, int $course_id ) {
+		if ( class_exists( '\Tutor\Cache\TutorCache' ) ) {
+			\Tutor\Cache\TutorCache::set( "tutor_is_enrolled_{$course_id}_{$user_id}_1", false );
+			\Tutor\Cache\TutorCache::set( "tutor_is_enrolled_{$course_id}_{$user_id}_", false );
+		}
 	}
 
 	/**
