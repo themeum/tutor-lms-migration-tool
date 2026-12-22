@@ -141,15 +141,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 							</div>
 							<div id="progressCounter"></div>
 						</form>
-						<div id="tlmt-masteriyo-report" class="tutor-mt-24" style="display:none;">
-							<div class="tutor-fs-6 tutor-fw-medium tutor-color-black tutor-mb-8">
-								<?php esc_html_e( 'Migration report', 'tutor-lms-migration-tool' ); ?>
-							</div>
-							<div class="tutor-color-muted tutor-fs-7 tutor-mb-12">
-								<?php esc_html_e( 'Data from the last run that was not migrated, or was migrated differently, and why.', 'tutor-lms-migration-tool' ); ?>
-							</div>
-							<ul class="tlmt-masteriyo-report-list tutor-fs-7" style="max-height:320px;overflow:auto;list-style:disc;padding-left:20px;margin:0;"></ul>
-						</div>
 					</div>
 					<div class="tutor-auto-migrate-tab-footer tutor-px-48 tutor-py-36 tutor-border-top">
 						<div class="tutor-row tutor-align-center">
@@ -273,7 +264,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				<?php esc_html_e( 'Migration Successful!', 'tutor-lms-migration-tool' ); ?>
 			</div>
 			<div class="tutor-fs-6 tutor-fw-normal tutor-color-black tutor-mt-16 tutor-px-12">
-				<?php esc_html_e( 'The migration from Masteriyo LMS to Tutor LMS is done. See the migration report for anything that was not migrated.', 'tutor-lms-migration-tool' ); ?>
+				<?php esc_html_e( 'The migration from Masteriyo LMS to Tutor LMS is done.', 'tutor-lms-migration-tool' ); ?>
 			</div>
 
 			<a href="<?php echo esc_url( admin_url( 'admin.php?page=tutor' ) ); ?>" class="migration-try-btn migration-done-btn tutor-btn tutor-btn-primary tutor-btn-lg tutor-mt-44 tutor-mb-20">
@@ -295,7 +286,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				<?php esc_html_e( 'Migration Failed!', 'tutor-lms-migration-tool' ); ?> 
 			</div>
 			<div class="tutor-fs-6 tutor-fw-normal tutor-color-black tutor-mt-16 tutor-px-12"> 
-				<?php esc_html_e( 'Oops... The migration from Masteriyo LMS to Tutor LMS stopped. See the migration report, then try again: finished records are not migrated twice.', 'tutor-lms-migration-tool' ); ?> 
+				<?php esc_html_e( 'Oops... The migration from Masteriyo LMS to Tutor LMS stopped. Please try again: finished records are not migrated twice.', 'tutor-lms-migration-tool' ); ?> 
 			</div>
 			<a href="" class="migration-try-again-btn migration-done-btn tutor-btn tutor-btn-primary tutor-btn-lg tutor-mt-44 tutor-mb-20">
 				<?php esc_html_e( 'Try Again', 'tutor-lms-migration-tool' ); ?>

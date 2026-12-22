@@ -59,28 +59,6 @@ jQuery(document).ready(function ($) {
         return vendor === 'ld' || vendor === 'lp' || vendor === 'lif' || vendor === 'sensei' || vendor === 'masteriyo';
     }
 
-    /**
-     * Masteriyo: show the per-run report (data not migrated, or migrated differently).
-     */
-    function load_masteriyo_report() {
-        var $box = $('#tlmt-masteriyo-report');
-        if (!$box.length) {
-            return;
-        }
-        postWithTutorNonce({ action: 'tlmt_masteriyo_migration_report' }).done(function (res) {
-            var entries = (res && res.success && res.data && res.data.entries) || [];
-            var $list = $box.find('.tlmt-masteriyo-report-list').empty();
-            if (!entries.length) {
-                $box.hide();
-                return;
-            }
-            entries.forEach(function (entry) {
-                $('<li/>').text(entry.message).appendTo($list);
-            });
-            $box.show();
-        });
-    }
-    load_masteriyo_report();
     function get_live_progress_course_migrating_info(final_types = 'lp') {
         $.ajax({
             url: ajaxurl,
@@ -109,7 +87,6 @@ jQuery(document).ready(function ($) {
         if (sectionSelector) {
             $(sectionSelector).find('.j-spinner').removeClass('tmtl_spin');
         }
-        load_masteriyo_report();
 
         $('.migrate-now-btn').removeAttr('disabled').removeClass('tutor-updating-message');
         $('.lp-error-modal').addClass('active');
@@ -543,7 +520,6 @@ jQuery(document).ready(function ($) {
                     action: 'masteriyo' === migration_vendor ? 'masteriyo_insert_tutor_migration_data' : 'insert_tutor_migration_data'
                 });
             }
-            load_masteriyo_report();
 
             const res = (data && data.data) || {};
             const { total_course_count = 0, failed = [] } = res;

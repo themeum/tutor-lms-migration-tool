@@ -133,7 +133,7 @@ https://www.youtube.com/watch?v=YhrPgiPKeNQ
 * Course Reviews
 * Teacher Roles (migrated to approved Tutor LMS instructors)
 
-**Masteriyo LMS Migration** supports (the free Masteriyo plugin and its bundled add-ons; Masteriyo Pro data is counted in the report and not migrated):
+**Masteriyo LMS Migration** supports (the free Masteriyo plugin and its bundled add-ons; Masteriyo Pro data is not migrated):
 
 * Courses, sections (as topics), lessons, quizzes and questions, categories, tags and difficulty levels
 * Course prices and sale prices, with Tutor LMS native or WooCommerce monetization
@@ -141,7 +141,6 @@ https://www.youtube.com/watch?v=YhrPgiPKeNQ
 * Student enrollments, lesson and course completion, quiz attempts with review notes, and wishlists
 * Orders, buyer billing details, instructor earnings, withdrawals and saved payout methods (Tutor LMS native monetization)
 * Course reviews and course Q&A
-* A migration report listing everything that was not migrated and why
 
 **WooCommerce to Tutor LMS Native eCommerce Migration** supports the following data migration:
 
@@ -232,7 +231,6 @@ New: Migrate Masteriyo courses, sections, lessons, quizzes and questions, prices
 New: Migrate Masteriyo enrollments, course progress, quiz attempts and wishlists.
 New: Migrate Masteriyo orders, billing details, instructor earnings, withdrawals and payout methods to Tutor LMS native eCommerce.
 New: Migrate Masteriyo course reviews and Q&A.
-New: Migration report showing every Masteriyo item that was not migrated, with the reason.
 Note: Masteriyo source data is kept, and running the migration again adds nothing new.
 
 = 2.7.0 - 03 December, 2026 =
