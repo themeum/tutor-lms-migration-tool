@@ -1,0 +1,110 @@
+<?php
+/**
+ * Tests the Masteriyo AJAX plumbing: Tools page entry, nonce and access checks, step router,
+ * history handler vendor check, report endpoint.
+ *
+ * Usage: wp eval-file tests/masteriyo/test-plumbing.php
+ * Runs no migration step on real data.
+ *
+ * @package TutorLMSMigrationTool
+ */
+
+use Themeum\TutorLMSMigrationTool\MasteriyoMigration\Helper;
+
+require __DIR__ . '/bootstrap.php';
+
+global $wpdb;
+
+$admin     = tlmt_ajax_setup();
+$nonce_key = tutor()->nonce;
+$nonce     = wp_create_nonce( tutor()->nonce_action );
+
+// Tools page.
+$pages = apply_filters( 'tutor_tool_pages', array() );
+tlmt_check( isset( $pages['migration_masteriyo'] ), 'Tools page registered while Masteriyo is active' );
+tlmt_check( file_exists( $pages['migration_masteriyo']['view_path'] . $pages['migration_masteriyo']['template'] . '.php' ), 'view file exists' );
+
+// Bad nonce.
+$res = tlmt_ajax(
+	'masteriyo_migrate_all_data_to_tutor',
+	array(
+		$nonce_key     => 'bad',
+		'migrate_type' => 'courses',
+	)
+);
+tlmt_eq( false, $res['success'] ?? null, 'bad nonce refused' );
+
+// Unknown step.
+$res = tlmt_ajax(
+	'masteriyo_migrate_all_data_to_tutor',
+	array(
+		$nonce_key     => $nonce,
+		'migrate_type' => 'nope',
+	)
+);
+tlmt_eq( false, $res['success'] ?? null, 'unknown step refused' );
+tlmt_eq( 'Unknown migration type.', $res['data']['message'] ?? '', 'unknown step message (nonce accepted)' );
+
+// No access.
+$subscriber = wp_insert_user(
+	array(
+		'user_login' => 'tlmtseed_plumbing_sub',
+		'user_pass'  => wp_generate_password(),
+		'role'       => 'subscriber',
+	)
+);
+wp_set_current_user( $subscriber );
+$res = tlmt_ajax(
+	'masteriyo_migrate_all_data_to_tutor',
+	array(
+		$nonce_key     => wp_create_nonce( tutor()->nonce_action ),
+		'migrate_type' => 'courses',
+	)
+);
+tlmt_eq( false, $res['success'] ?? null, 'non-admin refused' );
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user( $subscriber );
+wp_set_current_user( $admin );
+
+// History: the screen posts Masteriyo's own action, so the other migrations' handlers on the shared
+// insert_tutor_migration_data action (LearnPress, LearnDash and LifterLMS write a row for any vendor)
+// never run for it. Every registered handler stays in place here.
+$all_history = function () use ( $wpdb ) {
+	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}tutor_migration" );
+};
+$before_all  = $all_history();
+tlmt_ajax(
+	'masteriyo_insert_tutor_migration_data',
+	array(
+		$nonce_key         => $nonce,
+		'migration_type'   => 'Imported',
+		'migration_vendor' => 'sensei',
+	)
+);
+tlmt_eq( $before_all, $all_history(), 'other vendor: nothing written' );
+
+tlmt_ajax(
+	'masteriyo_insert_tutor_migration_data',
+	array(
+		$nonce_key         => $nonce,
+		'migration_type'   => 'Imported',
+		'migration_vendor' => 'masteriyo',
+	)
+);
+tlmt_eq( $before_all + 1, $all_history(), 'exactly one history row per finished run, with every handler loaded' );
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}tutor_migration WHERE id = %d AND migration_vendor = 'masteriyo'", (int) $wpdb->get_var( "SELECT MAX(id) FROM {$wpdb->prefix}tutor_migration" ) ) );
+
+// Report endpoint.
+Helper::clear_report();
+Helper::report( 'courses', 'Plumbing test entry' );
+$res = tlmt_ajax( 'tlmt_masteriyo_migration_report', array( $nonce_key => $nonce ) );
+tlmt_eq( array( 'Plumbing test entry' ), wp_list_pluck( $res['data']['entries'] ?? array(), 'message' ), 'report endpoint returns entries' );
+Helper::clear_report();
+
+// Live progress.
+update_option( '_tutor_migrated_items_count', 3 );
+$res = tlmt_ajax( '_get_masteriyo_live_progress_course_migrating_info', array( $nonce_key => $nonce ) );
+tlmt_eq( 3, $res['data']['migrated_count'] ?? null, 'live progress count' );
+delete_option( '_tutor_migrated_items_count' );
+
+tlmt_done();

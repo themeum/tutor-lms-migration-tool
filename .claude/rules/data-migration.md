@@ -65,6 +65,7 @@ Run the steps in this order. Each AJAX step must refuse to start (with a clear e
   - Enrollment: `_tlmt_{lms}_enroll_user_{course}` (usermeta) plus `_tlmt_{lms}_enrollment_migrated` on the course.
   - Order: `_tlmt_{lms}_migrated_to_native_order_id` on the source order (the Tutor order ID, or `-1` with a `_tlmt_..._skip_reason`).
   - Tutor side: the source ID in Tutor order meta (`_tlmt_{lms}_order_id`).
+  - Or, for a new source LMS, one row per source record in the map table `wp_tlmt_migration_map` (`MigrationMap`: entity, source ID → target ID, status `migrated` / `skipped` / `failed`, note). The step's pending query is then "source rows with no map row", and a failed row is cleared and retried at the step's next first batch. The Masteriyo flow works this way.
   Re-running a step must create nothing new.
 - **Check before insert** for every Tutor row that has a natural key: enrollment (student + course), course completion, lesson completion, instructor-course link, quiz attempt (source attempt ID), review (source comment ID), order (source order ID).
 - **A poison record must not stall the queue**: on failure, mark it as processed with a skip reason and log it, then continue. Do not delete it to get it out of the queue.
@@ -122,6 +123,7 @@ Run the steps in this order. Each AJAX step must refuse to start (with a clear e
   - Refunds → `refund_amount`, `net_payment = total − refund`.
   - Check: subtotal − coupon − discount = total. A tax-inclusive store needs the tax-exclusive basis.
 - Earnings through `Earnings::get_instance()->prepare_order_earnings()` then `remove_before_store_earnings()`. Never insert `tutor_earnings` rows by hand.
+  - **Exception:** when the source records its own commission split per sale (Masteriyo's `mto-earning` posts), copy those rows (amounts, rates, fees, date) into `tutor_earnings`, with the order status mapped by the same status mapper, so each instructor's Tutor income and balance equal what the source paid out. Recalculating with Tutor's rate would change past earnings. Copy only earnings whose order was migrated, check the map before insert, and report paid orders that have no source earning.
 - Billing address, payment method and transaction ID go into order meta when the source has them; add a `history` meta saying where the order came from.
 - Guest orders (no user) are kept as sales history with `user_id = 0` and no enrollment.
 - WooCommerce sources: read orders through `wc_get_order()` and meta through the order object, and check `OrderUtil::custom_orders_table_usage_is_enabled()` for SQL. Never assume `wp_posts` storage.
@@ -129,7 +131,7 @@ Run the steps in this order. Each AJAX step must refuse to start (with a clear e
 ## 7. Plumbing
 
 - Register the step's AJAX handler as `{lms}_migrate_all_data_to_tutor` with `migrate_type`. Start every handler with `tutor_utils()->checking_nonce()` and `Utils::check_course_access()`, and sanitize every `$_POST` value with `sanitize_text_field( wp_unslash() )`.
-- `wp_ajax_insert_tutor_migration_data` is shared by every migration class. A handler must return early unless `migration_vendor` is its own; otherwise each loaded class writes a duplicate history row.
+- `wp_ajax_insert_tutor_migration_data` is shared by every migration class. A handler must return early unless `migration_vendor` is its own; otherwise each loaded class writes a duplicate history row. Until the LearnDash, LearnPress and LifterLMS handlers check the vendor, a new source LMS should record history through its own action (`{lms}_insert_tutor_migration_data`), as Masteriyo does.
 - Load a migration class only when its source plugin is active.
 - New module classes go under `inc/{LMS}Migration/`, implement the interfaces in `inc/Interfaces/`, are selected by the factories with a new `MigrationTypes` constant, and run through the `tlmt_*_migrated` hooks.
 - PHP 7.4 is the minimum (`Requires PHP` in the plugin header and `readme.txt`); don't use PHP 8-only syntax outside `inc/Seeders/`.
@@ -146,16 +148,16 @@ Follow the Testing section of `CLAUDE.md`. For each domain in §1, write a WP-CL
 
 ## 9. Where the existing migrations stand
 
-Use the Sensei flow as the reference. Known departures from these rules in the older flows, to fix when touching that code:
+Use the Sensei and Masteriyo flows as the reference. Known departures from these rules in the older flows, to fix when touching that code:
 
-| Area | LearnDash | LearnPress | LifterLMS | Sensei |
-|---|---|---|---|---|
-| Source deleted after migration | Transactions deleted after each attempt (even failed); quiz statistics deleted per attempt; the whole `learndash_pro_quiz_question` table emptied at the end | Native: source order, items and meta deleted | Native: source order and transactions deleted; section posts deleted | Kept (marker meta) |
-| Failed course | Course post reverted, children left converted | No per-course catch: a throw aborts the batch, and the retry duplicates topics and questions | Marked as Tutor and never retried (`_tlmt_lif_course_migration_failed`) | No per-course catch; converted before enrollments/progress, so a later throw leaves a course that is never retried |
-| Item status forced to `publish` | No (SQL update keeps it) | No | Lessons, quizzes, assignments | Lessons and their quizzes (deferred fix) |
-| Native order prices | Current course price, order date = now | Paid amounts, no coupon/sale split, no earnings rows | Paid amounts, coupon split, earnings | Paid amounts, sale + coupon split, earnings |
-| WooCommerce path | — | Converts `lp_order` post to `shop_order` (breaks under HPOS); inline product creation | Inline product creation; `tutor_earnings` rows inserted by hand | Reads through `wc_get_order` (HPOS-safe) |
-| Quiz attempt answers | Yes (via ID map) | No answers, attempt only | No answers, attempt only | Yes, with feedback |
-| History handler vendor check | No | No | No | Yes |
-| `_is_tutor_student` | Unix timestamp | Unix timestamp | Unix timestamp | Date string |
-| Courses migrated | Only `publish` and `draft` | Every status | Every status | Every status |
+| Area | LearnDash | LearnPress | LifterLMS | Sensei | Masteriyo |
+|---|---|---|---|---|---|
+| Source deleted after migration | Transactions deleted after each attempt (even failed); quiz statistics deleted per attempt; the whole `learndash_pro_quiz_question` table emptied at the end | Native: source order, items and meta deleted | Native: source order and transactions deleted; section posts deleted | Kept (marker meta) | Kept (map table) |
+| Failed course | Course post reverted, children left converted | No per-course catch: a throw aborts the batch, and the retry duplicates topics and questions | Marked as Tutor and never retried (`_tlmt_lif_course_migration_failed`) | No per-course catch; converted before enrollments/progress, so a later throw leaves a course that is never retried | Course post type changed last; a failed course stays a Masteriyo course and is retried whole |
+| Item status forced to `publish` | No (SQL update keeps it) | No | Lessons, quizzes, assignments | Lessons and their quizzes (deferred fix) | No |
+| Native order prices | Current course price, order date = now | Paid amounts, no coupon/sale split, no earnings rows | Paid amounts, coupon split, earnings | Paid amounts, sale + coupon split, earnings | Paid amounts, sale + order discount + tax split, refunds; earnings copied from the source split |
+| WooCommerce path | — | Converts `lp_order` post to `shop_order` (breaks under HPOS); inline product creation | Inline product creation; `tutor_earnings` rows inserted by hand | Reads through `wc_get_order` (HPOS-safe) | Orders step skipped with a switch-to-native message; course products only |
+| Quiz attempt answers | Yes (via ID map) | No answers, attempt only | No answers, attempt only | Yes, with feedback | Yes, with review notes |
+| History handler vendor check | No | No | No | Yes | Yes, on its own action (`masteriyo_insert_tutor_migration_data`) |
+| `_is_tutor_student` | Unix timestamp | Unix timestamp | Unix timestamp | Date string | Unix timestamp |
+| Courses migrated | Only `publish` and `draft` | Every status | Every status | Every status | Every status |

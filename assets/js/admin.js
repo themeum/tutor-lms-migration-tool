@@ -56,13 +56,14 @@ jQuery(document).ready(function ($) {
      */
     var checkProgress;
     function isBatchedMigrationVendor(vendor) {
-        return vendor === 'ld' || vendor === 'lp' || vendor === 'lif' || vendor === 'sensei';
+        return vendor === 'ld' || vendor === 'lp' || vendor === 'lif' || vendor === 'sensei' || vendor === 'masteriyo';
     }
+
     function get_live_progress_course_migrating_info(final_types = 'lp') {
         $.ajax({
             url: ajaxurl,
             type: 'POST',
-            data: { action: '_get_' + final_types + '_live_progress_course_migrating_info' },
+            data: $.extend({}, getTutorMigrationNoncePayload(), { action: '_get_' + final_types + '_live_progress_course_migrating_info' }),
             success: function (data) {
                 if (data.success) {
                     if (data.data.migrated_count) {
@@ -133,6 +134,10 @@ jQuery(document).ready(function ($) {
         if ($that.attr('action') == 'sensei_migrate_all_data_to_tutor') {
             final_types = 'sensei';
             migration_vendor = 'sensei';
+        }
+        if ($that.attr('action') == 'masteriyo_migrate_all_data_to_tutor') {
+            final_types = 'masteriyo';
+            migration_vendor = 'masteriyo';
         }
 
         function finishCourseMigrationStep() {
@@ -398,8 +403,8 @@ jQuery(document).ready(function ($) {
     }
 
     function migrate_subscriptions($formData, final_types) {
-        // Sensei LMS has no subscriptions concept — skip directly to reviews.
-        if (final_types === 'sensei') {
+        // Sensei LMS and Masteriyo (free) have no subscriptions — skip directly to reviews.
+        if (final_types === 'sensei' || final_types === 'masteriyo') {
             migrate_reviews($formData, final_types);
             return;
         }
@@ -511,7 +516,8 @@ jQuery(document).ready(function ($) {
                 postWithTutorNonce({
                     migration_type: 'Imported',
                     migration_vendor: migration_vendor,
-                    action: 'insert_tutor_migration_data'
+                    // Masteriyo has its own history action; the shared one also runs other migrations' handlers.
+                    action: 'masteriyo' === migration_vendor ? 'masteriyo_insert_tutor_migration_data' : 'insert_tutor_migration_data'
                 });
             }
 

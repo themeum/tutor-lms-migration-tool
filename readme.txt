@@ -16,7 +16,7 @@ Your courses, students, and sales data took months, maybe years, to build. Switc
 
 The Tutor LMS Migration Tool moves everything from your existing LMS straight into [Tutor LMS](https://tutorlms.com/) without data loss, manual re-uploads, or complicated setup. Courses, lessons, quizzes, assignments, student progress, enrollment records, sales history, reviews, and instructor data all transfer cleanly in one go.
 
-Already on LearnDash, LearnPress, LifterLMS, or Sensei LMS? This tool handles the full migration pipeline for all four. Running an eLearning store on WooCommerce? It covers that too, including orders, subscriptions, and coupons.
+Already on LearnDash, LearnPress, LifterLMS, Sensei LMS, or Masteriyo LMS? This tool handles the full migration pipeline for all five. Running an eLearning store on WooCommerce? It covers that too, including orders, subscriptions, and coupons.
 
 No database errors. No content mismatches. No rebuilding from scratch. The one-click auto-migration takes care of everything under the hood, so by the time it finishes, you're already where you need to be. Same courses. Same students. Same history. Just a better platform running it all.
 It's not a migration. It's an upgrade.
@@ -37,6 +37,7 @@ It's not a migration. It's an upgrade.
 * LearnPress
 * LifterLMS
 * Sensei LMS
+* Masteriyo LMS
 * WooCommerce to Tutor LMS Native eCommerce
 
 **Note:** We're gradually adding migration support for more LMS plugins to the Tutor LMS Migration Tool. If you'd like to migrate from a specific LMS to Tutor LMS, [let us know by email](mailto:partners@tutorlms.com) or share your request in the [Tutor LMS Community](https://www.facebook.com/groups/tutorlms/).
@@ -56,6 +57,7 @@ Depending on your migration source, you'll also need:
 * LearnPress (v4.0 or later)
 * LifterLMS (v8.0 or later)
 * Sensei LMS (v4.0 or later)
+* Masteriyo LMS (v3.5 or later)
 * WooCommerce (v10.0 or later)
 * WooCommerce Subscriptions (v7.8 or later)
 
@@ -131,6 +133,15 @@ https://www.youtube.com/watch?v=YhrPgiPKeNQ
 * Course Reviews
 * Teacher Roles (migrated to approved Tutor LMS instructors)
 
+**Masteriyo LMS Migration** supports (the free Masteriyo plugin and its bundled add-ons; Masteriyo Pro data is not migrated):
+
+* Courses, sections (as topics), lessons, quizzes and questions, categories, tags and difficulty levels
+* Course prices and sale prices, with Tutor LMS native or WooCommerce monetization
+* Instructors (as approved Tutor LMS instructors) and course announcements
+* Student enrollments, lesson and course completion, quiz attempts with review notes, and wishlists
+* Orders, buyer billing details, instructor earnings, withdrawals and saved payout methods (Tutor LMS native monetization)
+* Course reviews and course Q&A
+
 **WooCommerce to Tutor LMS Native eCommerce Migration** supports the following data migration:
 
 * Orders
@@ -181,6 +192,7 @@ Currently, the Tutor LMS Migration Tool supports migration from:
 * LearnPress
 * LifterLMS
 * Sensei LMS
+* Masteriyo LMS
 * WooCommerce to Tutor LMS Native eCommerce
 
 We're continuously working on adding support for more migration sources.
@@ -212,6 +224,14 @@ You can find the complete documentation and step-by-step migration guides in our
 4. Error Alert
 
 == Changelog ==
+
+= 2.8.0 - Unreleased =
+New: Added Masteriyo LMS to Tutor LMS migration support (free Masteriyo plugin and its bundled add-ons).
+New: Migrate Masteriyo courses, sections, lessons, quizzes and questions, prices, instructors and announcements.
+New: Migrate Masteriyo enrollments, course progress, quiz attempts and wishlists.
+New: Migrate Masteriyo orders, billing details, instructor earnings, withdrawals and payout methods to Tutor LMS native eCommerce.
+New: Migrate Masteriyo course reviews and Q&A.
+Note: Masteriyo source data is kept, and running the migration again adds nothing new.
 
 = 2.7.0 - 03 December, 2026 =
 New: Added Sensei LMS to Tutor LMS migration support (Sensei 4.x and above).
